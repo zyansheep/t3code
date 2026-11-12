@@ -199,4 +199,6 @@ export function idleCompactionOptions(
 export const idleCompactionShortLabel = (mode: IdleCompactionMode, resolve: M = mSource): string =>
   mode === "beforeCacheExpires"
     ? resolve(msg("Before cache expires"))
-    : idleCompactionModeLabel(mode, resolve);
+    : mode === "afterTurn"
+      ? "After each turn"
+      : idleCompactionModeLabel(mode, resolve);

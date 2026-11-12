@@ -16,7 +16,11 @@ import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts
 import { forkParked } from "../serverActivation.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { BackgroundCompactions } from "./BackgroundCompactionService.ts";
-import { idleCompactionWindow } from "./IdleCompaction.ts";
+import {
+  idleCompactionWindow,
+  isServerIdleCompactionMode,
+  type ServerIdleCompactionMode,
+} from "./IdleCompaction.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
@@ -35,9 +39,10 @@ function nextRunInThreadMs(task: ScheduledTask, threadId: ThreadId): number | nu
 }
 
 /**
- * Sends `/compact` to an idle Claude thread shortly before its prompt cache expires, or right
- * away after a scheduled run when no task continues it before expiry (Codex's cache never
- * expires). Timers live in memory, so a restart skips compactions still waiting.
+ * Sends `/compact` to an idle Claude thread right away (`afterTurn`), shortly before its prompt
+ * cache expires (`beforeCacheExpires`), or right away after a scheduled run when no task continues
+ * it before expiry (Codex's cache never expires). Timers live in memory, so a restart skips
+ * compactions still waiting.
  */
 export const make = Effect.gen(function* () {
   const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -85,7 +90,7 @@ export const make = Effect.gen(function* () {
         )
           return;
         const nextRunMs = yield* nextScheduledRunMs(threadId, run.userMessageId);
-        if (mode !== "beforeCacheExpires" && nextRunMs === null) return;
+        if (!isServerIdleCompactionMode(mode) && nextRunMs === null) return;
         const activeProviderThreadIds =
           thread.activeProviderThreadId === null ? [] : [thread.activeProviderThreadId];
         const records = yield* projections.getThreadRecords(
@@ -116,9 +121,10 @@ export const make = Effect.gen(function* () {
           },
         );
         const recordsMode = resolveIdleCompaction(current, records.thread.providerInstanceId);
+        const serverMode = isServerIdleCompactionMode(recordsMode) ? recordsMode : null;
         if (
           recordsMode === "off" ||
-          (recordsMode !== "beforeCacheExpires" && nextRunMs === null) ||
+          (serverMode === null && nextRunMs === null) ||
           !resolveProjectProviderInstanceEnabled(
             current,
             records.thread.projectId,
@@ -138,7 +144,8 @@ export const make = Effect.gen(function* () {
           continue;
         }
         const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
-        const window = idleCompactionWindow(records, nowMs);
+        const dispatchMode: ServerIdleCompactionMode = serverMode ?? "beforeCacheExpires";
+        const window = idleCompactionWindow(records, nowMs, dispatchMode);
         if (window?.runId !== run.id) return;
         // The next scheduled run would miss the cache, so compact while it is warm, unless
         // this run's own native background work is still running.
@@ -152,7 +159,7 @@ export const make = Effect.gen(function* () {
             return taskRunMs === null || taskRunMs > window.endMs;
           });
         }
-        if (!compactNow && recordsMode !== "beforeCacheExpires") return;
+        if (!compactNow && serverMode === null) return;
         if (!compactNow && nowMs < window.startMs) {
           yield* Effect.sleep(Duration.millis(window.startMs - nowMs));
           continue;
@@ -200,7 +207,7 @@ export const make = Effect.gen(function* () {
           attachments: [],
           createdBy: "agent",
           creationSource: "server",
-          idleCompaction: "beforeCacheExpires",
+          idleCompaction: dispatchMode,
           dispatchMode: { type: "start_immediately" },
         });
         return;

@@ -308,7 +308,10 @@ function makeIdleCompactionRuntime(input: {
   readonly settings: Partial<Parameters<typeof ServerSettings.layerTest>[0]>;
   readonly tasks?: ReadonlyMap<ScheduledTaskId, ScheduledTask>;
   readonly onHistoryRead?: () => void;
-  readonly onDispatch?: (commandId: CommandId) => void;
+  readonly onDispatch?: (
+    commandId: CommandId,
+    command: Parameters<Orchestrator.OrchestratorV2Shape["dispatch"]>[0],
+  ) => void;
 }) {
   const databaseLayer = SqlitePersistence.layerMemory;
   const baseRuntime = ProviderReplayHarness.layerWithRegistry(
@@ -347,7 +350,7 @@ function makeIdleCompactionRuntime(input: {
               ...orchestrator,
               dispatch: (command) =>
                 Effect.sync(() => {
-                  input.onDispatch?.(command.commandId);
+                  input.onDispatch?.(command.commandId, command);
                   return { sequence: 1, storedEvents: [] };
                 }),
             });
@@ -411,6 +414,23 @@ describe("idleCompactionWindow", () => {
     };
     expect(idleCompactionWindow(sideChat, NOW_MS)).toBeNull();
   });
+  it("starts right after the turn in afterTurn mode, even when the cache expiry is unknown", () => {
+    expect(
+      idleCompactionWindow(records({ cacheExpiresInMs: 60 * MINUTE_MS }), NOW_MS, "afterTurn")
+        ?.startMs,
+    ).toBe(NOW_MS);
+    expect(idleCompactionWindow(records(), NOW_MS, "afterTurn")?.startMs).toBe(NOW_MS);
+    expect(
+      idleCompactionWindow(records({ cacheExpiresInMs: -MINUTE_MS }), NOW_MS, "afterTurn"),
+    ).toBeNull();
+    expect(
+      idleCompactionWindow(
+        records({ cacheExpiresInMs: 60 * MINUTE_MS, usedTokens: 199_999 }),
+        NOW_MS,
+        "afterTurn",
+      ),
+    ).toBeNull();
+  });
 });
 
 describe("IdleCompactionService", () => {
@@ -421,6 +441,9 @@ describe("IdleCompactionService", () => {
     { mode: "beforeCacheExpires", projectDisabled: true, reads: 0 },
     { mode: "beforeCacheExpires", driver: "codex", instance: "codex", reads: 0 },
     { mode: "beforeCacheExpires", unconfigured: true, reads: 1 },
+    { mode: "afterTurn", reads: 1 },
+    { mode: "afterTurn", override: "off", reads: 0 },
+    { mode: "onReturn", override: "afterTurn", reads: 1 },
   ] as const)(
     "loads history only for eligible idle compaction: $mode/$override/$projectDisabled/$instance/$unconfigured",
     (scenario) => {
@@ -455,7 +478,7 @@ describe("IdleCompactionService", () => {
           })),
         };
         let historyReads = 0;
-        let dispatches = 0;
+        const dispatched: Array<unknown> = [];
         const done = yield* Deferred.make<void>();
         const tracer = Tracer.make({
           span(options) {
@@ -494,8 +517,8 @@ describe("IdleCompactionService", () => {
           onHistoryRead: () => {
             historyReads++;
           },
-          onDispatch: () => {
-            dispatches++;
+          onDispatch: (_commandId, command) => {
+            dispatched.push("idleCompaction" in command ? command.idleCompaction : null);
           },
         });
         yield* Effect.gen(function* () {
@@ -519,7 +542,9 @@ describe("IdleCompactionService", () => {
           yield* Deferred.await(done);
         }).pipe(Effect.provide(runtimeLayer), Effect.withTracer(tracer));
         expect(historyReads).toBe(test.reads);
-        expect(dispatches).toBe(test.reads);
+        // The /compact carries the mode that sent it.
+        const sentBy = test.override === "default" ? test.mode : test.override;
+        expect(dispatched).toEqual(test.reads === 0 ? [] : [sentBy]);
       });
     },
   );
