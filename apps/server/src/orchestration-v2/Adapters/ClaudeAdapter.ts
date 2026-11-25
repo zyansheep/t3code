@@ -279,7 +279,11 @@ import {
   T3_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH,
   t3CodeOrchestrationInstructions,
 } from "@t3tools/provider-core/server/orchestrationInstructions";
-import { buildRuntimeInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
+import {
+  buildDiskSpaceNote,
+  buildRuntimeInstructions,
+  type FreeDiskSpace,
+} from "@t3tools/provider-core/server/runtimeInstructions";
 import {
   extractStreamedToolField,
   mcpToolPresentation,
@@ -3004,6 +3008,8 @@ const subagentInstructions =
 
 export function makeClaudeQueryOptions(input: {
   readonly modelSelection: ModelSelection;
+  /** Free space for the session's note; read from the disk when left out. */
+  readonly freeDiskSpace?: ReadonlyArray<FreeDiskSpace>;
   readonly modelCatalog?: ClaudeModelCatalog;
   readonly nativeThreadId: string;
   readonly title?: string;
@@ -3198,6 +3204,7 @@ export function makeClaudeQueryOptions(input: {
           runtimePolicy: { cwd: input.cwd, workspace: input.workspace },
         }) +
           CLAUDE_BACKGROUND_MOVE_INSTRUCTIONS +
+          diskSpaceNote(buildDiskSpaceNote(input.freeDiskSpace)) +
           (input.mcpServers?.[CLAUDE_T3_MCP_SERVER] === undefined
             ? ""
             : t3CodeOrchestrationInstructions({
@@ -19691,3 +19698,8 @@ export const createClaudeAdapter = Effect.fn("ClaudeAdapterDriver.create")(
       ),
     ),
 );
+
+/** The free-space note, set off from the runtime note when there is one. */
+function diskSpaceNote(note: string): string {
+  return note ? `\n\n${note}` : "";
+}
