@@ -1,3 +1,4 @@
+import { rehypeMarkLevelTags } from "./markdownLevel.ts";
 import type { Paragraph, PhrasingContent, Root, RootContent } from "mdast";
 import { remarkKeepWindowsPaths } from "./markdownWindowsPaths.ts";
 import { type PluggableList, type Processor, type Transformer, unified } from "unified";
@@ -25,6 +26,7 @@ import {
   CHAT_MARKDOWN_SANITIZE_SCHEMA,
   chatMarkdownImageSource,
   rehypeNormalizeLocalFileLinks,
+  rehypePreserveAbbreviationTitles,
   rehypePreserveImageSourceMeta,
   type ChatMarkdownImageProperties,
 } from "./markdownHast.ts";
@@ -232,9 +234,11 @@ function rehypeRawWhenPresent(this: Processor) {
 
 export const CHAT_MARKDOWN_REHYPE_PLUGINS: PluggableList = [
   rehypePreserveBareAnchorPlaceholders,
+  rehypeMarkLevelTags,
   rehypeRawWhenPresent,
   rehypePreserveImageSourceMeta,
   rehypeNormalizeLocalFileLinks,
+  rehypePreserveAbbreviationTitles,
   [rehypeSanitize, CHAT_MARKDOWN_SANITIZE_SCHEMA],
 ];
 

@@ -23,6 +23,7 @@ import {
   useThreadGitMenuDefinition,
   type ThreadGitControlsProps,
 } from "./ThreadGitControls";
+import { useChatJapaneseActions } from "./useChatJapaneseActions";
 
 export function ThreadHeader(props: {
   readonly title: string;
@@ -41,6 +42,7 @@ export function ThreadHeader(props: {
   const { toggleAuxiliaryPane, startNewTask } = useAdaptiveWorkspaceLayout();
   const { panes } = useWorkspacePaneState();
   const gitMenu = useThreadGitMenuDefinition(props.gitControls);
+  const japaneseActions = useChatJapaneseActions(props.gitControls.environmentId as EnvironmentId);
   const terminalMenu = threadTerminalMenu(props.gitControls, m);
   const environmentId = EnvironmentId.make(String(props.gitControls.environmentId));
   const serverConfig = useAtomValue(serverEnvironment.configValueAtom(environmentId));
@@ -96,7 +98,7 @@ export function ThreadHeader(props: {
             }
           : undefined
       }
-      actions={actions}
+      actions={[...actions, ...japaneseActions]}
       menus={menus}
       hideBottomBorder
     />

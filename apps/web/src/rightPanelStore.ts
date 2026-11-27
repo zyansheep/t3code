@@ -34,6 +34,7 @@ const RIGHT_PANEL_KINDS = [
   "thread",
   "linked-thread",
   "workflow-run",
+  "review",
 ] as const;
 export type RightPanelKind = (typeof RIGHT_PANEL_KINDS)[number];
 
@@ -122,7 +123,9 @@ export type RightPanelSurface =
       environmentId: string;
       runId: string;
       title: string;
-    };
+    }
+  // Vendored: a language-learning tool's review cards.
+  | { id: "review"; kind: "review" };
 
 export type ThreadSurface = { id: `thread:${string}`; kind: "thread"; threadId: ThreadId };
 
@@ -352,6 +355,8 @@ const singletonSurface = (
       return { id: "pull-requests", kind };
     case "device":
       return { id: "device", kind };
+    case "review":
+      return { id: "review", kind };
   }
 };
 

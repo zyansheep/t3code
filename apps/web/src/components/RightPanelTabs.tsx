@@ -59,6 +59,7 @@ import {
   FileDiff,
   Files,
   Globe2,
+  Layers,
   MessagesSquare,
   Plus,
   TerminalSquare,
@@ -663,6 +664,9 @@ function surfaceTitle(
       return surface.title;
     case "linked-thread":
       return linkedThreadTitle(surface, resolve(msg`Thread on ${{ label: surface.label }}`));
+    case "review":
+      // oxlint-disable-next-line t3code/no-untranslated-copy -- the fork's own copy is English only
+      return "Review";
     case "preview": {
       const snapshot = surface.resourceId ? sessions[surface.resourceId] : null;
       if (!snapshot || snapshot.navStatus._tag === "Idle") return resolve(msg("Browser"));
@@ -759,6 +763,8 @@ function SurfaceIcon({
       return <MessagesSquare className="size-3 shrink-0" />;
     case "workflow-run":
       return <WorkflowIcon className="size-3 shrink-0" />;
+    case "review":
+      return <Layers className="size-3 shrink-0" />;
     case "device":
       return surface.target?.platform === "ios" ? (
         <AppleIcon className="size-3 shrink-0" />

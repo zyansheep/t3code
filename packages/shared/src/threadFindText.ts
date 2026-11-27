@@ -33,6 +33,7 @@ import { proposedPlanTitle, stripDisplayedPlanMarkdown } from "./proposedPlanTex
 import type { Nodes } from "mdast";
 import { defaultHandlers } from "mdast-util-to-hast";
 import { recoveredListItemBlocks } from "./markdownListIndentation.ts";
+import { type ChatLevel, rehypeChatLevel } from "./markdownLevel.ts";
 import { unified } from "unified";
 import remarkParse from "remark-parse";
 import remarkRehype from "remark-rehype";
@@ -117,6 +118,7 @@ function markdownThreadFindText(
     lineBreaks = false,
     renderInsights = false,
     theme,
+    level,
   }: {
     userMessage?: boolean;
     cwd: string | undefined;
@@ -124,6 +126,8 @@ function markdownThreadFindText(
     lineBreaks?: boolean;
     renderInsights?: boolean;
     theme: "dark" | "light" | undefined;
+    /** The chat level the client renders assistant messages at, so find counts only what it shows. */
+    level?: ChatLevel | undefined;
   },
 ): string[] {
   const processor = userMessage
@@ -137,6 +141,7 @@ function markdownThreadFindText(
       : insightProcessor
     : processor;
   const tree = renderer.runSync(renderer.parse(markdown), markdown);
+  if (level) rehypeChatLevel(level)(tree);
   const paths = [
     ...extractMarkdownLinkHrefs(renderCodexInlineDirectivesAsMarkdown(markdown)).map((href) =>
       encodeMarkdownLinkBoundaryWhitespace(decodeMarkdownLinkEscapes(href), true),
@@ -298,11 +303,13 @@ export function searchablePlanSegments(
   ];
 }
 
+/** `level` is the chat level the client renders assistant messages at, so find counts only what it shows. */
 export function searchableMessageSegments(
   message: Pick<OrchestrationV2ConversationMessage, "role" | "text" | "streaming" | "context">,
   cwd?: string,
   skills: readonly InlineSkill[] = [],
   theme?: "dark" | "light",
+  level?: ChatLevel,
 ): readonly string[] | null {
   if (message.role === "user") {
     // Clients hide this prompt, so find must not match text nobody can see.
@@ -319,5 +326,6 @@ export function searchableMessageSegments(
     lineBreaks: shouldPreserveAssistantLineBreaks(message.text),
     renderInsights: true,
     theme,
+    level: level && { ...level, streaming: message.streaming },
   });
 }

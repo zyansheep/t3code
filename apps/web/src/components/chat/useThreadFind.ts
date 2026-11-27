@@ -5,6 +5,7 @@ import type {
   ScopedThreadRef,
 } from "@t3tools/contracts";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+import { useAtomValue } from "@effect/atom-react";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { orchestrationEnvironment } from "~/state/orchestration";
 import { useRenderedAppearance } from "~/hooks/useTheme";
@@ -12,6 +13,8 @@ import { useThreadProjection } from "~/state/entities";
 import { useEnvironmentQuery } from "~/state/query";
 import { useDebouncedValue } from "~/state/queries";
 import type { ThemeAppearance } from "~/themePalette";
+import { chatLevelAtom, englishOnlyAtom, sentenceLevelAtom } from "~/state/annotationStatus";
+import { primaryEnvironmentIdAtom } from "~/state/primaryEnvironment";
 import {
   buildThreadFindInput,
   type ThreadFindMatch,
@@ -325,20 +328,33 @@ function useServerResults(
   const debouncedQuery = useDebouncedValue(normalizedQuery, 100);
   const environmentId = thread?.environmentId;
   const threadId = thread?.threadId;
+  // Replies render at the chat levels of this client's own server, as ChatMarkdown does; find counts what they show.
+  const levelEnvironmentId = useAtomValue(primaryEnvironmentIdAtom) ?? environmentId ?? null;
+  const level = useAtomValue(chatLevelAtom(levelEnvironmentId));
+  const sentenceLevel = useAtomValue(sentenceLevelAtom(levelEnvironmentId));
+  const chatLevel = {
+    level,
+    // Only when it differs, as a server from before the sentence level reads the word level for both.
+    ...(sentenceLevel === level ? {} : { sentenceLevel }),
+    englishOnly: useAtomValue(englishOnlyAtom(levelEnvironmentId)),
+  };
   const target =
     environmentId && threadId && debouncedQuery && normalizedQuery === debouncedQuery
       ? {
           environmentId,
-          input: buildThreadFindInput({
-            threadId,
-            query: debouncedQuery,
-            theme,
-            start,
-            offset,
-            skills: skillLabels ?? EMPTY_SKILLS,
-            serverSkills,
-            providerInstanceId,
-          }),
+          input: {
+            ...buildThreadFindInput({
+              threadId,
+              query: debouncedQuery,
+              theme,
+              start,
+              offset,
+              skills: skillLabels ?? EMPTY_SKILLS,
+              serverSkills,
+              providerInstanceId,
+            }),
+            chatLevel,
+          },
         }
       : null;
   const targetKey = target ? JSON.stringify([progressive, target]) : null;

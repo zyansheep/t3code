@@ -140,6 +140,7 @@ import { videoMimeType } from "@t3tools/shared/video";
 import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
 import { textDirection } from "@t3tools/shared/textDirection";
 import { useFocusEffect, useIsFocused, useNavigation } from "@react-navigation/native";
+import { useAtomValue } from "@effect/atom-react";
 import { useNativeWorkspaceColumnsSupported } from "../../native/NativeWorkspaceColumns";
 import { useDeviceType } from "../../native/native-layout-metrics";
 import { isDuoDevice } from "../../lib/device-type";
@@ -147,6 +148,7 @@ import {
   memo,
   useCallback,
   useEffect,
+  useContext,
   useEffectEvent,
   useLayoutEffect,
   useMemo,
@@ -361,6 +363,13 @@ import {
 import { ThreadWorkflowOpening, useWorkflowOpening } from "./thread-workflow-opening";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useV2ItemSupport } from "../../state/v2-item-support";
+import { hasLevelMarkup } from "../../lib/markdownLevels";
+import {
+  chatJapaneseLevelAtom,
+  chatJapaneseSentenceLevelAtom,
+  englishOnlyAtom,
+  showGlossedMessage,
+} from "../../state/chat-japanese-view";
 import {
   fileRoutePathSegments,
   isAbsolutePath,
@@ -1428,8 +1437,25 @@ function ArtifactTemplateCard(props: {
   );
 }
 
+// Loaded on the first tap: reporting is no reason for the feed to load the connection runtime.
+function reportGlossOpen(
+  environmentId: EnvironmentId,
+  messageText: string,
+  word: string,
+  level: number | undefined,
+  sentenceLevel: number | undefined,
+) {
+  void import("../../state/gloss-opens")
+    .then((reports) =>
+      reports.reportGlossOpen({ environmentId, messageText, word, level, sentenceLevel }),
+    )
+    .catch(() => undefined);
+}
+
 const AssistantMarkdownContent = memo(function AssistantMarkdownContent(props: {
   readonly markdown: string;
+  /** The message's raw text, for its context id; without it, opened glosses are not reported. */
+  readonly glossMessageText?: string | undefined;
   readonly environmentId: EnvironmentId;
   readonly citationSource?: Pick<AssistantCitation, "threadId" | "messageId">;
   readonly onCiteAssistantText?: (citation: AssistantCitation) => void;
@@ -1443,6 +1469,8 @@ const AssistantMarkdownContent = memo(function AssistantMarkdownContent(props: {
   readonly readAloudId?: string | undefined;
   /** The reply is finished, so a selection in it can be read from. */
   readonly readAloudReadable?: boolean;
+  /** Still coming in, so level markup left open at its end follows its threshold. */
+  readonly streaming?: boolean;
 }) {
   const gt = useGT();
   const liveMarkdown = useLiveThreadLinkLabels(
@@ -1473,6 +1501,20 @@ const AssistantMarkdownContent = memo(function AssistantMarkdownContent(props: {
   const threadIcons = useThreadChipIcons(props.environmentId, liveMarkdown);
   const withGallery = useFilePreviewGallery();
   const onImagePress = props.linkHandlers.onImagePress;
+  const { environmentId, glossMessageText } = props;
+  const englishOnly = useAtomValue(englishOnlyAtom(environmentId));
+  const chatLevel = useAtomValue(chatJapaneseLevelAtom(environmentId));
+  const sentenceLevel = useAtomValue(chatJapaneseSentenceLevelAtom(environmentId));
+  // Only a message with level markup renders, and reports its opens, by its levels, as the desktop does.
+  const leveled = hasLevelMarkup(props.markdown);
+  const japaneseLevel = leveled ? chatLevel : undefined;
+  const japaneseSentenceLevel = leveled ? sentenceLevel : undefined;
+  // Words shown in English are not glosses to open; a word below the level is no gloss at all.
+  const onGlossOpen = (word: string, level: number | undefined, sentences: number | undefined) => {
+    if (glossMessageText !== undefined && !englishOnly) {
+      reportGlossOpen(environmentId, glossMessageText, word, level, sentences);
+    }
+  };
   const linkHandlers: MarkdownLinkHandlers = {
     ...props.linkHandlers,
     ...(onImagePress ? { onImagePress: (href: string) => onImagePress(href, withGallery) } : {}),
@@ -1485,6 +1527,9 @@ const AssistantMarkdownContent = memo(function AssistantMarkdownContent(props: {
 
   return (
     <>
+      {glossMessageText?.includes("<abbr") ? (
+        <GlossedMessageOnScreen text={glossMessageText} />
+      ) : null}
       <AssistantMarkdownBlocks
         markdown={liveMarkdown}
         onCiteText={
@@ -1526,6 +1571,11 @@ const AssistantMarkdownContent = memo(function AssistantMarkdownContent(props: {
               }
             : undefined
         }
+        onGlossOpen={onGlossOpen}
+        japaneseLevel={japaneseLevel}
+        japaneseSentenceLevel={japaneseSentenceLevel}
+        streaming={props.streaming === true}
+        englishOnly={englishOnly}
       />
       {quoteChoices.length > 0 && props.onCiteAssistantText ? (
         <Sheet title={gt`Choose quote source`} onClose={() => setQuoteSelection(null)}>
@@ -1552,6 +1602,15 @@ const AssistantMarkdownContent = memo(function AssistantMarkdownContent(props: {
   );
 });
 
+/** Tells English only that a message with glosses is on screen; apart, so scrolling re-renders only this. */
+function GlossedMessageOnScreen(props: { readonly text: string }) {
+  const visible = useContext(ThreadMediaVisibleContext);
+  const { text } = props;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps the list of messages with glosses on screen, which English only sends as the desktop's reading tracker does
+  useEffect(() => (visible ? showGlossedMessage(text) : undefined), [visible, text]);
+  return null;
+}
+
 // Folds split first, so an artifact card inside a fold stays inside it.
 function AssistantMarkdownBlocks(props: {
   readonly markdown: string;
@@ -1568,6 +1627,15 @@ function AssistantMarkdownBlocks(props: {
   readonly readAloud?:
     | { readonly id: string; readonly markdown: string; readonly readable: boolean }
     | undefined;
+  readonly onGlossOpen: (
+    word: string,
+    level: number | undefined,
+    sentenceLevel: number | undefined,
+  ) => void;
+  readonly japaneseLevel: number | undefined;
+  readonly japaneseSentenceLevel: number | undefined;
+  readonly streaming: boolean;
+  readonly englishOnly: boolean;
 }) {
   const m = useMessages();
   const { blocks, definitions } = useMemo(() => {
@@ -1626,6 +1694,11 @@ function AssistantMarkdownBlocks(props: {
           : undefined,
         ...props.linkHandlers,
         renderImage: props.renderImage,
+        onGlossOpen: props.onGlossOpen,
+        japaneseLevel: props.japaneseLevel,
+        japaneseSentenceLevel: props.japaneseSentenceLevel,
+        streaming: props.streaming,
+        englishOnly: props.englishOnly,
       };
       return props.readAloud ? (
         <ReadAloudMarkdownText
@@ -2840,6 +2913,8 @@ function renderFeedEntry(
           <MarkdownImageAvailableWidthContext value={props.markdownContentWidth}>
             <AssistantMarkdownContent
               markdown={renderedText}
+              glossMessageText={message.role === "assistant" ? message.text : undefined}
+              streaming={message.streaming === true}
               environmentId={props.environmentId}
               citationSource={{ threadId: props.threadId, messageId: message.id }}
               onCiteAssistantText={props.onCiteAssistantText}
