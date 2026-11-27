@@ -38,6 +38,7 @@ import { proposedPlanTitle, stripDisplayedPlanMarkdown } from "./proposedPlanTex
 import type { Nodes } from "mdast";
 import { defaultHandlers } from "mdast-util-to-hast";
 import { recoveredListItemBlocks } from "./markdownListIndentation.ts";
+import { type ChatLevel, rehypeChatLevel } from "./markdownLevel.ts";
 import { unified } from "unified";
 import remarkParse from "remark-parse";
 import remarkRehype from "remark-rehype";
@@ -180,6 +181,7 @@ function markdownThreadFindText(
     theme,
     windowsDrivePaths,
     homeDirectory,
+    level,
   }: {
     userMessage?: boolean;
     cwd: string | undefined;
@@ -189,6 +191,8 @@ function markdownThreadFindText(
     theme: "dark" | "light" | undefined;
     windowsDrivePaths: boolean | undefined;
     homeDirectory: string | undefined;
+    /** The chat level the client renders assistant messages at, so find counts only what it shows. */
+    level?: ChatLevel | undefined;
   },
 ): string[] {
   const fast = plainTextThreadFindSegments(markdown, userMessage || lineBreaks);
@@ -208,6 +212,7 @@ function markdownThreadFindText(
       const resolved = resolveMarkdownFileLink(href, cwd, cwd, homeDirectory);
       return resolved ? [resolved.position.path] : [];
     });
+  if (level) rehypeChatLevel(level)(tree);
   const paths = [
     ...resolvedPaths(
       extractMarkdownLinkHrefs(renderCodexInlineDirectivesAsMarkdown(markdown, { gfm: true })).map(
@@ -395,6 +400,7 @@ export function searchablePlanSegments(
   ];
 }
 
+/** `level` is the chat level the client renders assistant messages at, so find counts only what it shows. */
 export function searchableMessageSegments(
   message: Pick<OrchestrationV2ConversationMessage, "role" | "text" | "streaming" | "context">,
   cwd?: string,
@@ -402,6 +408,7 @@ export function searchableMessageSegments(
   theme?: "dark" | "light",
   windowsDrivePaths?: boolean,
   homeDirectory?: string,
+  level?: ChatLevel,
 ): readonly string[] | null {
   if (message.role === "user") {
     // Clients hide this prompt, so find must not match text nobody can see.
@@ -427,5 +434,6 @@ export function searchableMessageSegments(
     theme,
     windowsDrivePaths,
     homeDirectory,
+    level: level && { ...level, streaming: message.streaming },
   });
 }

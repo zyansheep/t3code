@@ -180,6 +180,8 @@
     "./markdownWindowsPaths": "./src/markdownWindowsPaths.ts",
     "./generatedImageMarkdown": "./src/generatedImageMarkdown.ts",
     "./markdownPipeline": "./src/markdownPipeline.ts",
+    "./markdownLevel": "./src/markdownLevel.ts",
+    "./japaneseTint": "./src/japaneseTint.ts",
     "./markdownRanges": "./src/markdownRanges.ts",
     "./threadFindText": "./src/threadFindText.ts",
     "./threadSearch": "./src/threadSearch.ts",

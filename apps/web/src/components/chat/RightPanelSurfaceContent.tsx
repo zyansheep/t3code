@@ -40,6 +40,7 @@ import {
   loadPullRequestDetailPanel,
   ThreadPullRequestsPanel,
 } from "./rightPanelSurfacePreload";
+import { ReviewPanel } from "../review/ReviewPanel";
 
 const PreviewPanel = lazyPanel(async () => ({
   default: (await import("../preview/PreviewPanel")).PreviewPanel,
@@ -409,6 +410,15 @@ function SelectedSurface(props: RightPanelSurfaceContentProps) {
       );
     case "subagents":
       return <ThreadSubagentsPanel key={scopedThreadKey(threadRef)} threadRef={threadRef} />;
+    case "review":
+      // Keyed by thread, so switching threads leaves the card on screen as closing the panel does.
+      return (
+        <ReviewPanel
+          key={scopedThreadKey(threadRef)}
+          environmentId={props.environmentId}
+          visible={visible}
+        />
+      );
     case "thread":
       // Not lazy: revealing a suspended tiptap editor tears down its view and crashes the composer.
       return (

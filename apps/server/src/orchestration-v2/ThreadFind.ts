@@ -85,6 +85,13 @@ class TextKey extends Data.Class<{
   cwd: string | undefined;
   skills: NonNullable<OrchestrationV2SearchThreadInput["skills"]>;
   theme: OrchestrationV2SearchThreadInput["theme"];
+  /**
+   * The client's chat levels for assistant messages (words, then sentences), flat so keys compare by value; `null`
+   * reads them as written.
+   */
+  level: number | null;
+  sentenceLevel: number | null;
+  englishOnly: boolean;
 }> {}
 
 function textKey(
@@ -92,6 +99,7 @@ function textKey(
   cwd: string | undefined,
   skills: TextKey["skills"],
   theme: TextKey["theme"],
+  chatLevel: OrchestrationV2SearchThreadInput["chatLevel"],
 ) {
   return new TextKey({
     text:
@@ -107,6 +115,12 @@ function textKey(
     cwd,
     skills,
     theme,
+    level: item.type === "assistant_message" && chatLevel ? chatLevel.level : null,
+    sentenceLevel:
+      item.type === "assistant_message" && chatLevel
+        ? (chatLevel.sentenceLevel ?? chatLevel.level)
+        : null,
+    englishOnly: item.type === "assistant_message" && chatLevel ? chatLevel.englishOnly : false,
   });
 }
 
@@ -141,6 +155,13 @@ function parseText(
         key.theme,
         windowsDrivePaths,
         homeDirectory,
+        key.level === null
+          ? undefined
+          : {
+              level: key.level,
+              sentenceLevel: key.sentenceLevel ?? key.level,
+              englishOnly: key.englishOnly,
+            },
       ) ?? []);
 }
 
@@ -325,6 +346,7 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
         skills: OrchestrationV2SearchThreadInput.fields.skills,
         theme: OrchestrationV2SearchThreadInput.fields.theme,
         noneSelectedLabel: OrchestrationV2SearchThreadInput.fields.noneSelectedLabel,
+        chatLevel: OrchestrationV2SearchThreadInput.fields.chatLevel,
       }),
     ),
   );
@@ -442,6 +464,7 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
         skills: input.skills ?? [],
         ...(theme === undefined ? {} : { theme }),
         ...(noneSelectedLabel === undefined ? {} : { noneSelectedLabel }),
+        ...(input.chatLevel ? { chatLevel: input.chatLevel } : {}),
       });
       // Completed scans keep counts only; a snippet's hit is found in the rendered text.
       const cached = input.start?.near ? undefined : scans.get(cacheKey);
@@ -457,6 +480,7 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
         skills: input.skills ?? [],
         ...(theme === undefined ? {} : { theme }),
         ...(noneSelectedLabel === undefined ? {} : { noneSelectedLabel }),
+        ...(input.chatLevel ? { chatLevel: input.chatLevel } : {}),
       });
       const rendered = renderedSnapshot.current;
       if (rendered?.key === documentKey && rendered.sequence === sequence)
@@ -674,7 +698,13 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
             rendered = card;
           } else {
             const decoded = yield* decode(row);
-            const key = textKey(decoded.item, cwd, input.skills ?? [], input.theme);
+            const key = textKey(
+              decoded.item,
+              cwd,
+              input.skills ?? [],
+              input.theme,
+              input.chatLevel,
+            );
             const segments =
               decoded.item.type === "assistant_message" &&
               row.emptyText &&

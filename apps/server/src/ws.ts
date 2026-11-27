@@ -166,6 +166,7 @@ import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import { rpcInitialItems } from "./rpcInitialItems.ts";
 import { subscribeChatGptHandoff } from "./provider/CodexChatGptHandoff.ts";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpRouter from "effect/http/HttpRouter";
 import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as HttpServerRespondable from "effect/http/HttpServerRespondable";
@@ -178,6 +179,13 @@ import * as CheckpointDiffQuery from "./checkpointing/CheckpointDiffQuery.ts";
 import * as CheckpointStore from "./checkpointing/CheckpointStore.ts";
 import * as NativeChildWorkQuery from "./orchestration-v2/NativeChildWorkQuery.ts";
 import * as ServerConfig from "./config.ts";
+import {
+  adjustAnnotationIntensity,
+  forwardAnnotationInteractions,
+  getAnnotationStatus,
+  nextAnnotationReview,
+  setAnnotationEnglish,
+} from "./annotationInteractions.ts";
 import * as EnvironmentTheme from "./environmentTheme.ts";
 import * as HomeWidgets from "./homeWidgets.ts";
 import * as Keybindings from "./keybindings.ts";
@@ -4494,6 +4502,16 @@ const layerWsRpc = (
           [WS_METHODS.serverListTextGeneratorModels]: (input) => textGenerators.listModels(input),
           [WS_METHODS.serverPrepareTriage]: (input) => triage.prepare(input),
           [WS_METHODS.serverSignalProcess]: (input) => processDiagnostics.signal(input),
+          [WS_METHODS.serverReportAnnotationInteractions]: (input) =>
+            forwardAnnotationInteractions(input).pipe(Effect.provide(FetchHttpClient.layer)),
+          [WS_METHODS.serverAdjustAnnotationIntensity]: (input) =>
+            adjustAnnotationIntensity(input).pipe(Effect.provide(FetchHttpClient.layer)),
+          [WS_METHODS.serverNextAnnotationReview]: (input) =>
+            nextAnnotationReview(input).pipe(Effect.provide(FetchHttpClient.layer)),
+          [WS_METHODS.serverGetAnnotationStatus]: (_input) =>
+            getAnnotationStatus().pipe(Effect.provide(FetchHttpClient.layer)),
+          [WS_METHODS.serverSetAnnotationEnglish]: (input) =>
+            setAnnotationEnglish(input).pipe(Effect.provide(FetchHttpClient.layer)),
           [WS_METHODS.cloudGetRelayClientStatus]: (_input) => relayClient.resolve,
           [WS_METHODS.cloudInstallRelayClient]: (_input) =>
             Stream.callback<RelayClientInstallProgressEvent, RelayClientInstallFailedError>(

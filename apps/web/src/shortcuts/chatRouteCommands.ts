@@ -4,6 +4,7 @@ import type { ScopedProjectRef } from "@t3tools/contracts/environment";
 import type { AnyRouter } from "@tanstack/react-router";
 import { msg, mSource, type M } from "gt-react";
 
+import { toggleEnglishOnlyWithToast } from "~/components/chat/EnglishOnlyToast";
 import { stackedThreadToast, toastManager } from "~/components/ui/toast";
 import { isPreviewAvailableFor } from "../browser/previewRuntime";
 import { isCommandPaletteOpen, openCommandPalette } from "../commandPaletteBus";
@@ -137,6 +138,14 @@ export function installChatRouteCommands(router: AnyRouter, m: M = mSource): () 
     });
   };
 
+  const toggleEnglishOnly: CommandHandler = (event) => {
+    claim(event);
+    // This client's own server forwards to the collector; the server hosting the thread may be a stock build.
+    const environmentId =
+      appAtomRegistry.get(primaryEnvironmentIdAtom) ?? readRouteThreadRef()?.environmentId ?? null;
+    if (!event.repeat) void toggleEnglishOnlyWithToast(environmentId);
+  };
+
   const previewCommand =
     (action: PreviewAction): CommandHandler =>
     (event) => {
@@ -230,6 +239,7 @@ export function installChatRouteCommands(router: AnyRouter, m: M = mSource): () 
         claim(event);
         dispatchPreviewAction("find");
       },
+      "annotations.englishOnly": toggleEnglishOnly,
     },
     {
       when: () =>

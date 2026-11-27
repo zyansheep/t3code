@@ -25,6 +25,7 @@ import { isWindowsDrivePath } from "@t3tools/shared/path";
 import { absoluteFilePathMatches, literalFileLinkLabel } from "@t3tools/shared/markdownLinks";
 import {
   rehypeNormalizeLocalFileLinks,
+  rehypePreserveAbbreviationTitles,
   rehypePreserveImageSourceMeta,
   sanitizeChatHast,
 } from "@t3tools/shared/markdownHast";
@@ -90,6 +91,8 @@ export interface WordsHastOptions {
   /** Find is open: formulas carry the text the server searches, which costs a second parse. */
   readonly mathSearch?: boolean;
   readonly extensions: MarkdownExtensions;
+  /** Runs on the sanitized tree after heading ids are added, as a rehype plugin there would. */
+  readonly transform?: ((tree: Root) => void) | undefined;
 }
 
 const CODEX_DIRECTIVES = ["codex-file-citation", "codex-followup", "artifact-template"];
@@ -163,6 +166,7 @@ function properties(source: string | undefined, inSvg: boolean): Element["proper
   for (const match of source.matchAll(ATTRIBUTE)) {
     const name = match[1]!;
     const info = find(inSvg ? svgSchema : htmlSchema, inSvg ? name : name.toLowerCase());
+    // As in an HTML parser, the first of a repeated attribute counts (a chat level's `data-on`).
     if (Object.hasOwn(result, info.property)) continue;
     const raw = match[2] ?? match[3] ?? match[4];
     if (raw === undefined) {
@@ -179,6 +183,80 @@ function properties(source: string | undefined, inSvg: boolean): Element["proper
           : value;
   }
   return result;
+}
+
+// Chat levels (@t3tools/shared/markdownLevel), as rehypeMarkLevelTags marks them before an HTML parser.
+const LEVEL_ATTRIBUTE = /\sdata-(?:on|jw)\s*=/i;
+const LEVEL_BLOCKS = new Set([
+  "p",
+  "li",
+  "h1",
+  "h2",
+  "h3",
+  "h4",
+  "h5",
+  "h6",
+  "td",
+  "th",
+  "dt",
+  "dd",
+]);
+
+const isLevelTag = (node: Element) =>
+  node.tagName === "abbr" ||
+  (node.tagName === "span" &&
+    (node.properties.dataOn !== undefined || node.properties.dataJw !== undefined));
+
+/**
+ * Marks each abbr, and each span with levels, that an end tag or its block's end closed for it
+ * (`data-unclosed`: "end" in the message's last block, else "block"), and a span right after a
+ * closing span and a comment `data-apart`, so twins a comment separates don't pair.
+ */
+function levelTags() {
+  const unclosed: Array<{ element: Element; nested: boolean; block: Root | Element }> = [];
+  // 1 after a closing span, 2 after a closing span and a comment, with only whitespace between.
+  let apart = 0;
+  let opensApart = false;
+  return {
+    between(text: string) {
+      if (text.trim() !== "") apart = 0;
+    },
+    token(tagName: string | undefined, closing: boolean) {
+      opensApart = tagName === "span" && !closing && apart === 2;
+      apart = tagName === undefined ? (apart > 0 ? 2 : 0) : closing && tagName === "span" ? 1 : 0;
+    },
+    open(element: Element) {
+      if (opensApart) element.properties.dataApart = "";
+    },
+    /** Elements from `from` up close without their own end tag; `nested` when an outer abbr or span's did. */
+    close(stack: ReadonlyArray<Root | Element>, from: number, nested: boolean) {
+      for (let index = from; index < stack.length; index++) {
+        const element = stack[index] as Element;
+        if (!isLevelTag(element)) continue;
+        const block = stack
+          .slice(0, index)
+          .findLast((node) => node.type === "root" || LEVEL_BLOCKS.has(node.tagName))!;
+        unclosed.push({ element, nested, block });
+      }
+    },
+    mark(root: Root) {
+      if (unclosed.length === 0) return;
+      let lastBlock: Root | Element = root;
+      const visit = (node: Root | Element, block: Root | Element) => {
+        if (node.type === "element" && (node.tagName === "code" || node.tagName === "pre")) return;
+        for (const child of node.children) {
+          if (child.type === "text" && child.value.trim() !== "") lastBlock = block;
+          if (child.type === "element") {
+            visit(child, LEVEL_BLOCKS.has(child.tagName) ? child : block);
+          }
+        }
+      };
+      visit(root, root);
+      for (const { element, nested, block } of unclosed) {
+        element.properties.dataUnclosed = !nested && block === lastBlock ? "end" : "block";
+      }
+    },
+  };
 }
 
 interface Tokenized {
@@ -244,6 +322,7 @@ function tokenize(
   const stack: Array<Root | Element> = [root];
   let svgDepth = 0;
   let last = blockAt ?? 0;
+  const levels = levelTags();
   // rehypePreserveBareAnchorPlaceholders: an `<a>` with no attributes that never closes is text.
   // One that does close also closed the attributed anchor it opened in (`nested`), as `<a>` does.
   const anchors: Array<{
@@ -279,9 +358,11 @@ function tokenize(
       isWholeBlock = !anchors.some((anchor) => anchor !== null);
       if (isWholeBlock) break;
     }
+    levels.between(html.slice(last, match.index));
     text(match.index);
     last = match.index + match[0].length;
     const tagName = match[2]?.toLowerCase();
+    levels.token(tagName, match[1] === "/");
     if (!tagName) continue;
     // An HTML parser reads `</br>` as `<br>`, without its attributes.
     const endBreak = Boolean(match[1]) && tagName === "br" && svgDepth === 0;
@@ -305,6 +386,7 @@ function tokenize(
           (node.tagName === tagName || (heading && HEADING.test(node.tagName))),
       );
       if (at > 0) {
+        levels.close(stack, at + 1, tagName === "abbr" || tagName === "span");
         for (let index = at; index < stack.length; index++) {
           if ((stack[index] as Element).tagName === "svg") svgDepth--;
         }
@@ -332,10 +414,20 @@ function tokenize(
     ) {
       continue;
     }
+    // A self-closing abbr or chat level span has no text to show, and an HTML parser would let it
+    // take in the rest of its block.
+    if (
+      match[4] &&
+      !inSvg &&
+      (tagName === "abbr" || (tagName === "span" && LEVEL_ATTRIBUTE.test(match[3] ?? "")))
+    ) {
+      continue;
+    }
     if (!inSvg && (tagName === "li" || tagName === "dd" || tagName === "dt")) {
       for (let index = stack.length - 1; index > 0; index--) {
         const openTag = (stack[index] as Element).tagName;
         if (tagName === "li" ? openTag === "li" : openTag === "dd" || openTag === "dt") {
+          levels.close(stack, index, false);
           stack.length = index;
           break;
         }
@@ -371,7 +463,10 @@ function tokenize(
     }
     if (!inSvg && CLOSES_PARAGRAPH.has(tagName)) {
       const paragraph = openParagraph(stack);
-      if (paragraph > 0) stack.length = paragraph;
+      if (paragraph > 0) {
+        levels.close(stack, paragraph, false);
+        stack.length = paragraph;
+      }
     }
     // A heading start tag closes the heading it opens in, as `<h1>Title<h2>` does in an HTML parser.
     const current = stack.at(-1)!;
@@ -405,6 +500,7 @@ function tokenize(
       };
       positioned.push(element);
     }
+    levels.open(element);
     const parent = stack.at(-1)!;
     (parent.children as ElementContent[]).push(element);
     if (
@@ -434,7 +530,12 @@ function tokenize(
     }
   }
   const end = isWholeBlock ? last : html.length;
-  if (!isWholeBlock) text(end);
+  if (!isWholeBlock) {
+    levels.between(html.slice(last));
+    text(end);
+  }
+  levels.close(stack, 1, false);
+  levels.mark(root);
   for (const anchor of anchors) {
     if (anchor) unclosed.set(anchor.element, anchor);
   }
@@ -1627,6 +1728,7 @@ const addHeadingIds = rehypeHeadingIds();
 const addTextDirection = rehypeTextDirection();
 const preserveImageSourceMeta = rehypePreserveImageSourceMeta();
 const normalizeLocalFileLinks = rehypeNormalizeLocalFileLinks();
+const preserveAbbreviationTitles = rehypePreserveAbbreviationTitles();
 const groupChipPunctuation = rehypeChipPunctuation();
 
 const INSIGHT_OPENING = /^( {0,3})(`?)★ Insight[ \t]+─{3,}\2[ \t]*$/u;
@@ -2019,6 +2121,7 @@ function chatHast(tree: Root, walk: Walk): Root {
   if (walk.mathEntries.length > 0) populateMathSearchText(walk);
   preserveImageSourceMeta(tree as never);
   normalizeLocalFileLinks(tree as never);
+  preserveAbbreviationTitles(tree as never);
   return sanitizeChatHast(tree);
 }
 
@@ -2043,6 +2146,7 @@ export function wordsHast(markdown: string, options: WordsHastOptions): Root {
   if (extensions.inert) makeInert(hast);
   if (extensions.preview) return flattenPreview(hast, extensions.preview);
   addHeadingIds(hast);
+  options.transform?.(hast);
   addTextDirection(hast as never);
   groupChipPunctuation(hast as never);
   return hast;
