@@ -94,6 +94,8 @@ import {
   useEnvironmentScopeDenied,
 } from "../../state/session";
 import { formatRelativeTime, parseTimestampDate } from "../../timestampFormat";
+import { useClientSettings } from "../../hooks/useSettings";
+import { formatCostUsd } from "../../lib/formatCost";
 import type { SidebarThreadSummary } from "../../types";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { cn } from "~/lib/utils";
@@ -206,6 +208,22 @@ function RelativeTimeLabel(props: { timestamp: string | null }) {
   return props.timestamp === null
     ? null
     : compactSidebarTimeLabel(props.timestamp, Date.parse(`${nowMinute}:00.000Z`), m);
+}
+
+// The thread's API-equivalent cost before its time or status, when cost estimates are on. It
+// keeps the slot's muted weight and colour inside a coloured status. A zero total, such as a
+// thread whose only turns failed, adds nothing to the row.
+function ThreadCostLabel(props: { costUsd: number | undefined }) {
+  const enabled = useClientSettings((settings) => settings.costEstimatesEnabled);
+  if (!enabled || props.costUsd === undefined || props.costUsd === 0) return null;
+  return (
+    <span className="font-normal text-secondary-label">
+      {formatCostUsd(props.costUsd)}
+      <span aria-hidden className="mx-1">
+        ·
+      </span>
+    </span>
+  );
 }
 
 export function JumpHintBadge(props: { label: string }) {
@@ -1533,6 +1551,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       />
     ) : (
       <span className={cn("inline-flex items-center gap-1 font-medium", topStatus.className)}>
+        <ThreadCostLabel costUsd={thread.source.costUsd} />
         <TopStatusIcon icon={topStatus.icon} className="size-4" />
         {/* Not a live region: a collapsed sidebar is inert, so
             BackgroundThreadAnnouncer and the open thread's
@@ -1621,7 +1640,12 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
         return (
           // Inline, the status shrinks last rather than spilling, and its icon matches the line's text.
           <span className="min-w-0 shrink-[0.01] truncate text-secondary-label text-xs tabular-nums [&_svg]:size-3.5">
-            {statusNode ?? activityTime}
+            {statusNode ?? (
+              <>
+                <ThreadCostLabel costUsd={thread.source.costUsd} />
+                {activityTime}
+              </>
+            )}
           </span>
         );
       case "title":
@@ -1877,11 +1901,13 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                         topStatus.className,
                       )}
                     >
+                      <ThreadCostLabel costUsd={thread.source.costUsd} />
                       <TopStatusIcon icon={topStatus.icon} className="size-3" />
                       {topStatus.label}
                     </span>
                   ) : (
                     <span className="text-xs">
+                      <ThreadCostLabel costUsd={thread.source.costUsd} />
                       <RelativeTimeLabel
                         timestamp={
                           variantAction === "unsettle"
@@ -2082,7 +2108,10 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                   {statusInSlot && statusNode !== null ? (
                     statusNode
                   ) : timeInStatusSlot ? (
-                    <RelativeTimeLabel timestamp={resolveThreadActivityTimestamp(thread)} />
+                    <>
+                      <ThreadCostLabel costUsd={thread.source.costUsd} />
+                      <RelativeTimeLabel timestamp={resolveThreadActivityTimestamp(thread)} />
+                    </>
                   ) : null}
                 </span>
                 {props.settlementSupported || showSnoozeButton || hasUnsentDraft ? (

@@ -2,6 +2,7 @@
 import * as NodeCrypto from "node:crypto";
 import {
   defaultInstanceIdForDriver,
+  type ProviderDriverKind,
   providerInstanceConfigEnabledFlag,
   type ProviderInstanceConfig,
   ProviderInstanceId,
@@ -14,6 +15,7 @@ import {
   type UsagePricing,
   UsageSummary,
   type UsageSummaryInput,
+  type TurnTokenUsage,
   UsageReadError,
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -61,6 +63,7 @@ import {
   createOverrideRateTable,
   isUnlistedModel,
   parseRateTable,
+  priceTurnTokenUsage,
   type RateTable,
 } from "./usagePricing.ts";
 import { piLaunchSessionDir } from "@t3tools/provider-pi/server/usage";
@@ -116,6 +119,12 @@ const scanReaders = BUILT_IN_USAGE_DRIVERS.flatMap((driver) =>
 const providerRateModels = new Map(
   BUILT_IN_USAGE_DRIVERS.flatMap(({ usage }) =>
     usage?.rateModel === undefined ? [] : [[usage.provider, usage.rateModel] as const],
+  ),
+);
+
+const driverRateModels = new Map(
+  BUILT_IN_USAGE_DRIVERS.flatMap(({ driverKind, usage }) =>
+    usage?.rateModel === undefined ? [] : [[driverKind, usage.rateModel] as const],
   ),
 );
 
@@ -303,6 +312,12 @@ export class UsageService extends Context.Service<
   {
     readonly readSummary: (input: UsageSummaryInput) => Effect.Effect<UsageSummary, UsageReadError>;
     readonly refreshRates: Effect.Effect<UsagePricing>;
+    /** A finished turn's cost at list prices from the rates on hand; null when unpriced. Never fetches inline. */
+    readonly priceTurn: (input: {
+      readonly driver?: ProviderDriverKind;
+      readonly model: string;
+      readonly usage: TurnTokenUsage;
+    }) => Effect.Effect<number | null>;
   }
 >()("t3/usage/UsageService") {}
 
@@ -2388,7 +2403,24 @@ export const make = Effect.gen(function* () {
     return summary;
   });
 
-  return { readSummary, refreshRates, awaitPersisted } as const;
+  const priceTurn = Effect.fn("UsageService.priceTurn")(function* (input: {
+    readonly driver?: ProviderDriverKind;
+    readonly model: string;
+    readonly usage: TurnTokenUsage;
+  }) {
+    yield* loadSavedRates;
+    // Ingestion must not wait on the network: refresh in the background, price with what is here.
+    if (ratesFetchedAtMs === null) yield* Effect.forkDetach(ensureRates(false));
+    const overrides = yield* settingsService.getSettings.pipe(
+      Effect.map((settings) => createOverrideRateTable(settings.usagePriceOverrides)),
+      Effect.orElseSucceed(() => undefined),
+    );
+    const rateModel =
+      input.driver === undefined ? undefined : driverRateModels.get(input.driver)?.(input.model);
+    return priceTurnTokenUsage(rates, input.model, input.usage, overrides, rateModel);
+  });
+
+  return { readSummary, refreshRates, priceTurn, awaitPersisted } as const;
 });
 
 const encodeRevisionPayload = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
