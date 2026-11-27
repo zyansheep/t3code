@@ -21,12 +21,13 @@ import {
   type OrchestrationV2Subagent,
   type OrchestrationV2ThreadProjection,
 } from "@t3tools/contracts/orchestrationV2";
-import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { type ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Context from "effect/Context";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SqlError from "effect/sql/SqlError";
 
@@ -48,6 +49,7 @@ import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import { makeProviderFailureTurnItem } from "@t3tools/provider-core/server/failure";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
+import * as UsageService from "../usage/UsageService.ts";
 import { stripUnservedToolOutputImageBytes } from "./toolOutputImageBytes.ts";
 import { capToolItemForStorage } from "./toolItemStorage.ts";
 import { boundFileChangeForStorage } from "./WireProjection.ts";
@@ -318,6 +320,28 @@ export const layer: Layer.Layer<
     }
     const toolItems = new Map<string, Map<string, CountedTool>>();
     const MAX_COUNTED_TOOL_ITEMS = 10_000;
+    // Optional so harnesses without usage still ingest; turns then carry only provider-reported cost.
+    const turnPricer = yield* Effect.serviceOption(UsageService.TurnPricer);
+    const usageService = yield* Effect.serviceOption(UsageService.UsageService);
+    const usage = Option.orElse(turnPricer, () => usageService);
+
+    // Prices a turn the provider did not, once its token usage arrives. A failed lookup leaves it unpriced.
+    const withTurnCost = (driver: ProviderDriverKind, turn: OrchestrationV2ProviderTurn) => {
+      const tokenUsage = turn.turnTokenUsage;
+      const model = turn.model ?? tokenUsage?.models?.[0];
+      if (
+        Option.isNone(usage) ||
+        turn.costUsd !== undefined ||
+        tokenUsage === undefined ||
+        model === undefined
+      ) {
+        return Effect.succeed(turn);
+      }
+      return usage.value.priceTurn({ driver, model, usage: tokenUsage }).pipe(
+        Effect.map((costUsd) => (costUsd === null ? turn : { ...turn, costUsd })),
+        Effect.orElseSucceed(() => turn),
+      );
+    };
 
     const makeDomainEvent =
       /* This helper runs for individual orchestration events; the enclosing operation owns the span. */
@@ -735,7 +759,7 @@ export const layer: Layer.Layer<
                 yield* makeDomainEvent(input, {
                   type: "provider-turn.updated",
                   ...(input.event.threadId === undefined ? {} : { threadId: input.event.threadId }),
-                  payload: input.event.providerTurn,
+                  payload: yield* withTurnCost(input.event.driver, input.event.providerTurn),
                   nodeId: input.event.providerTurn.nodeId,
                 }),
               ];

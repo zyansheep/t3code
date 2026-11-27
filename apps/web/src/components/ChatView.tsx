@@ -25,6 +25,7 @@ import {
 } from "@t3tools/client-runtime/state/thread-activity-announcement";
 import {
   deriveAvailableRevertTurnCounts,
+  deriveRunCostsUsd,
   presentThreadShellFromProjection,
 } from "./ChatView.logic";
 import { usePullRequestDraftThread } from "./chat/usePullRequestDraftThread";
@@ -2027,6 +2028,8 @@ export default function ChatView(props: ChatViewProps) {
   const checkpoints = serverProjection?.checkpoints;
   const checkpointScopes = serverProjection?.checkpointScopes;
   const availableRevertTurnCounts = deriveAvailableRevertTurnCounts(serverProjection);
+  const costEstimatesEnabled = useClientSettings((settings) => settings.costEstimatesEnabled);
+  const runCostsUsd = costEstimatesEnabled ? deriveRunCostsUsd(serverProjection) : undefined;
   const threadStartCheckpointAvailable = useThreadStructureValue(
     routeThreadDetailRef,
     serverThreadHistory.hasMoreHistory
@@ -4386,6 +4389,7 @@ export default function ChatView(props: ChatViewProps) {
                   supportsConversationRollback={supportsConversationRollback}
                   threadStartCheckpointAvailable={threadStartCheckpointAvailable}
                   availableRevertTurnCounts={availableRevertTurnCounts}
+                  runCostsUsd={runCostsUsd}
                   onRevertToTurnCount={onRevertTimelineTurnStable}
                   onUseArtifactTemplate={insertArtifactTemplateStable}
                   onSendAppMessage={sendAppMessageStable}

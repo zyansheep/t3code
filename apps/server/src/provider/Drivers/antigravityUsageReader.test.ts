@@ -15,6 +15,7 @@ import * as Tracer from "effect/Tracer";
 import { parseRateTable, priceUsageWithCacheSavings } from "../../usage/usagePricing.ts";
 
 import {
+  antigravityRateModel,
   decodeAntigravityUsageCache,
   encodeAntigravityUsageCache,
   makeAntigravityUsageCache,
@@ -712,4 +713,10 @@ describe("readAntigravityUsage", () => {
       );
     }).pipe(Effect.provide(NodeServices.layer)),
   );
+
+  it("strips effort suffixes including xhigh when mapping to the base rate model", () => {
+    assert.strictEqual(antigravityRateModel("gemini-4-neon-high"), "gemini-4-neon");
+    assert.strictEqual(antigravityRateModel("gemini-4-neon-xhigh"), "gemini-4-neon");
+    assert.strictEqual(antigravityRateModel("gemini-4-neon-extra-high"), "gemini-4-neon");
+  });
 });

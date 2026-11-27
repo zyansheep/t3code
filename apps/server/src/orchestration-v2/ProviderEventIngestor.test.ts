@@ -35,6 +35,7 @@ import * as EventSink from "./EventSink.ts";
 import * as EventStore from "./EventStore.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderEventIngestor from "./ProviderEventIngestor.ts";
+import * as UsageService from "../usage/UsageService.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 
 const threadId = ThreadId.make("thread:ingest-plan");
@@ -130,6 +131,80 @@ const createThread = Effect.gen(function* () {
       },
     ],
   });
+});
+
+it.effect("prices a turn its provider did not, and keeps a cost the provider reported", () => {
+  const codexDriver = ProviderDriverKind.make("codex");
+  const pricedTurns: Array<{ readonly driver: string | undefined; readonly model: string }> = [];
+  const layerUsage = Layer.succeed(UsageService.TurnPricer, {
+    priceTurn: ({ driver, model }) =>
+      Effect.sync(() => {
+        pricedTurns.push({ driver, model });
+        return model === "priced-model" ? 1.25 : null;
+      }),
+  });
+  return Effect.gen(function* () {
+    const now = yield* DateTime.now;
+    yield* createThread;
+    const ingestor = yield* ProviderEventIngestor.ProviderEventIngestorV2;
+    const idAllocator = yield* IdAllocator.IdAllocatorV2;
+    const providerSessionId = yield* idAllocator.allocate.providerSession({
+      providerInstanceId: instanceId,
+      threadId,
+    });
+    const providerThreadId = idAllocator.derive.providerThread({
+      driver: codexDriver,
+      nativeThreadId: "priced-thread",
+    });
+    const costOf = (ordinal: number, turn: { readonly model: string; readonly costUsd?: number }) =>
+      ingestor
+        .normalize({
+          providerSessionId,
+          providerInstanceId: instanceId,
+          threadId,
+          event: {
+            type: "provider_turn.updated",
+            driver: codexDriver,
+            providerTurn: {
+              id: idAllocator.derive.providerTurn({
+                driver: codexDriver,
+                nativeTurnId: `priced-turn-${ordinal}`,
+              }),
+              providerThreadId,
+              nodeId: NodeId.make(`node:priced-turn-${ordinal}`),
+              runAttemptId: null,
+              nativeTurnRef: null,
+              ordinal,
+              status: "completed",
+              startedAt: now,
+              completedAt: now,
+              turnTokenUsage: {
+                usageStatus: "complete",
+                usageScope: "main_agent",
+                hasSubagents: false,
+                inputTokens: 40,
+                outputTokens: 10,
+              },
+              ...turn,
+            },
+          },
+        })
+        .pipe(
+          Effect.map((events) =>
+            events.flatMap((event) =>
+              event.type === "provider-turn.updated" ? [event.payload.costUsd] : [],
+            ),
+          ),
+        );
+
+    assert.deepEqual(yield* costOf(1, { model: "priced-model" }), [1.25]);
+    assert.deepEqual(yield* costOf(2, { model: "unknown-model" }), [undefined]);
+    assert.deepEqual(yield* costOf(3, { model: "priced-model", costUsd: 0.5 }), [0.5]);
+    assert.deepEqual(pricedTurns, [
+      { driver: codexDriver, model: "priced-model" },
+      { driver: codexDriver, model: "unknown-model" },
+    ]);
+  }).pipe(Effect.provide(layer.pipe(Layer.provide(layerUsage))));
 });
 
 describe("ProviderEventIngestor plan updates", () => {

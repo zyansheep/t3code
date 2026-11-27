@@ -4,6 +4,7 @@ import {
   createOverrideRateTable,
   lookupRate,
   parseRateTable,
+  priceTurnTokenUsage,
   priceUsageWithCacheSavings,
   sameRateTable,
 } from "./usagePricing.ts";
@@ -85,6 +86,29 @@ describe("usage pricing", () => {
     ).toBe(1.5);
   });
 
+  it("prices a finished turn's tokens, with cache reads and writes split out of its input", () => {
+    const table = parseRateTable({ "example-model": rate(1e-6, 0.1e-6) });
+    const turn = {
+      usageScope: "main_agent",
+      usageStatus: "complete",
+      hasSubagents: false,
+      // 1M uncached, 2M cache reads, 0 cache writes.
+      inputTokens: 3_000_000,
+      cachedInputTokens: 2_000_000,
+      cacheCreationTokens: 0,
+      outputTokens: 1_000_000,
+    } as const;
+    expect(priceTurnTokenUsage(table, "example-model", turn)).toBeCloseTo(1 + 0.2 + 5);
+    expect(
+      priceTurnTokenUsage(table, "example-model-high", turn, undefined, "example-model"),
+    ).toBeCloseTo(1 + 0.2 + 5);
+    expect(priceTurnTokenUsage(table, "unknown-model", turn)).toBeNull();
+    expect(
+      priceTurnTokenUsage(table, "example-model", { ...turn, usageStatus: "partial" }),
+    ).toBeNull();
+    expect(priceTurnTokenUsage(table, "example-model", { ...turn, localCommand: true })).toBeNull();
+  });
+
   it("falls back to estimates for negative costs but respects a reported zero", () => {
     const table = parseRateTable({ "example-model": rate(1e-6) });
     expect(priceUsageWithCacheSavings(table, record("example-model", -1))).toEqual(
@@ -100,6 +124,28 @@ describe("usage pricing", () => {
     });
   });
 
+  it("prices a finished turn's tokens, with cache reads and writes split out of its input", () => {
+    const table = parseRateTable({ "example-model": rate(1e-6, 0.1e-6) });
+    const turn = {
+      usageScope: "main_agent",
+      usageStatus: "complete",
+      hasSubagents: false,
+      // 1M uncached, 2M cache reads, 0 cache writes.
+      inputTokens: 3_000_000,
+      cachedInputTokens: 2_000_000,
+      cacheCreationTokens: 0,
+      outputTokens: 1_000_000,
+    } as const;
+    expect(priceTurnTokenUsage(table, "example-model", turn)).toBeCloseTo(1 + 0.2 + 5);
+    expect(
+      priceTurnTokenUsage(table, "example-model-high", turn, undefined, "example-model"),
+    ).toBeCloseTo(1 + 0.2 + 5);
+    expect(priceTurnTokenUsage(table, "unknown-model", turn)).toBeNull();
+    expect(
+      priceTurnTokenUsage(table, "example-model", { ...turn, usageStatus: "partial" }),
+    ).toBeNull();
+    expect(priceTurnTokenUsage(table, "example-model", { ...turn, localCommand: true })).toBeNull();
+  });
   it("splits cost by category and prices the speed premium", () => {
     const table = parseRateTable({
       "claude-opus-5-5": {

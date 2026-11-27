@@ -2964,6 +2964,27 @@ function shellStatusFromStoredRunStatus(status: string | null): OrchestrationV2S
   }
 }
 
+interface ShellCostRow {
+  readonly thread_id: string;
+  readonly cost_usd: number | null;
+}
+
+function shellCostMap(rows: ReadonlyArray<ShellCostRow>): ReadonlyMap<string, number> {
+  return new Map(
+    rows.flatMap((row) =>
+      row.cost_usd !== null && Number.isFinite(row.cost_usd) ? [[row.thread_id, row.cost_usd]] : [],
+    ),
+  );
+}
+
+function withShellCost(
+  shell: OrchestrationV2ThreadShell,
+  costs: ReadonlyMap<string, number>,
+): OrchestrationV2ThreadShell {
+  const costUsd = costs.get(shell.id);
+  return costUsd === undefined ? shell : { ...shell, costUsd };
+}
+
 function shellFromState(input: {
   readonly state: ShellThreadState;
   readonly visibleItemCount: number;
@@ -13533,6 +13554,15 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       `;
     };
 
+    const selectShellCosts = (threadIds: ReadonlyArray<ThreadId>) =>
+      sql<ShellCostRow>`
+        SELECT thread_id, SUM(json_extract(payload_json, '$.costUsd')) AS cost_usd
+        FROM orchestration_v2_projection_provider_turns
+        WHERE thread_id IN (SELECT value FROM json_each(${encodeIdList(threadIds)}))
+          AND json_extract(payload_json, '$.costUsd') IS NOT NULL
+        GROUP BY thread_id
+      `;
+
     const selectShellItemCounts = (threadIds: ReadonlyArray<ThreadId>) =>
       sql<ShellItemCountRow>`
         -- Only the thread's hidden runs are visited, so settled history costs nothing here.
@@ -14260,6 +14290,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         shellItemCountRows: yield* selectShellItemCounts(threadIds),
         providerThreadRows: yield* selectShellProviderThreadRows(threadIds),
         pendingTurnItemRows: yield* selectShellPendingTurnItemRows(threadIds, activeRunIds),
+        costRows: yield* selectShellCosts(threadIds),
       };
     });
 
@@ -14267,6 +14298,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       rows: Effect.Success<ReturnType<typeof readShellRows>>,
     ) {
       if (rows === null) return [];
+      const costs = shellCostMap(rows.costRows);
       const forkCounts = yield* shellForkCounts(rows.forkRows, rows.runRows);
       const itemCounts = new Map(
         rows.shellItemCountRows.map((row) => [row.thread_id, row.item_count]),
@@ -14291,7 +14323,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             id = fork.sourceId;
           }
         }
-        shells.push(shellFromState({ state, visibleItemCount }));
+        shells.push(withShellCost(shellFromState({ state, visibleItemCount }), costs));
       }
       return shells;
     });

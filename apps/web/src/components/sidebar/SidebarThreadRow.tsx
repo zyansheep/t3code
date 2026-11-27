@@ -91,6 +91,8 @@ import {
 } from "../../state/session";
 import { formatCompactRelativeTime } from "@t3tools/client-runtime/relative-time";
 import { parseTimestampDate } from "../../timestampFormat";
+import { useClientSettings } from "../../hooks/useSettings";
+import { formatCostUsd } from "../../lib/formatCost";
 import type { SidebarThreadSummary } from "../../types";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { cn } from "~/lib/utils";
@@ -216,6 +218,22 @@ export function SnoozeWakeLabel(props: { snoozedUntil: string }) {
   const nowMinute = useNowMinute();
   const m = useMessages();
   return snoozeWakeLabel(props.snoozedUntil, { now: `${nowMinute}:00.000Z` }, m);
+}
+
+// The thread's API-equivalent cost before its time or status, when cost estimates are on. It
+// keeps the slot's muted weight and colour inside a coloured status. A zero total, such as a
+// thread whose only turns failed, adds nothing to the row.
+function ThreadCostLabel(props: { costUsd: number | undefined }) {
+  const enabled = useClientSettings((settings) => settings.costEstimatesEnabled);
+  if (!enabled || props.costUsd === undefined || props.costUsd === 0) return null;
+  return (
+    <span className="font-normal text-secondary-label">
+      {formatCostUsd(props.costUsd)}
+      <span aria-hidden className="mx-1">
+        ·
+      </span>
+    </span>
+  );
 }
 
 export function JumpHintBadge(props: { label: string }) {
@@ -851,8 +869,9 @@ export function ThreadTopStatusLabel(props: {
   topStatus: NonNullable<ReturnType<typeof resolveSidebarThreadStatus>["topStatus"]>;
   status: ThreadListStatus;
   thread: Pick<SidebarThreadSummary, "environmentId" | "latestRun" | "runtime">;
+  costUsd?: number | undefined;
 }) {
-  const { topStatus, status, thread } = props;
+  const { topStatus, status, thread, costUsd } = props;
   const durationStart =
     status === "preparing" || status === "working"
       ? resolveWorkingStartedAt(thread)
@@ -861,6 +880,7 @@ export function ThreadTopStatusLabel(props: {
         : null;
   return (
     <span className={cn("inline-flex items-center gap-1 font-medium", topStatus.className)}>
+      <ThreadCostLabel costUsd={costUsd} />
       <TopStatusIcon icon={topStatus.icon} />
       {/* Not a live region: a collapsed sidebar is inert, so
           BackgroundThreadAnnouncer and the open thread's
@@ -1649,7 +1669,12 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   const statusNode = pendingSync ? (
     <PendingSyncLabel />
   ) : topStatus ? (
-    <ThreadTopStatusLabel topStatus={topStatus} status={status} thread={thread} />
+    <ThreadTopStatusLabel
+      topStatus={topStatus}
+      status={status}
+      thread={thread}
+      costUsd={thread.source.costUsd}
+    />
   ) : null;
   const itemNode = (token: SidebarRowToken): ReactNode => {
     switch (token.id) {
@@ -1727,7 +1752,12 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
         return (
           // Inline, the status shrinks last rather than spilling, and its icon matches the line's text.
           <span className="min-w-0 shrink-[0.01] truncate text-secondary-label text-xs tabular-nums [&_svg]:size-3.5">
-            {statusNode ?? activityTime}
+            {statusNode ?? (
+              <>
+                <ThreadCostLabel costUsd={thread.source.costUsd} />
+                {activityTime}
+              </>
+            )}
           </span>
         );
       case "title":
@@ -2066,11 +2096,13 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                         topStatus.className,
                       )}
                     >
+                      {outline ? null : <ThreadCostLabel costUsd={thread.source.costUsd} />}
                       <TopStatusIcon icon={topStatus.icon} />
                       {outline ? null : topStatus.label}
                     </span>
                   ) : outline ? null : (
                     <span className="text-xs">
+                      <ThreadCostLabel costUsd={thread.source.costUsd} />
                       <RelativeTimeLabel
                         timestamp={
                           variantAction === "unsettle"
@@ -2269,7 +2301,10 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                   {statusInSlot && statusNode !== null ? (
                     statusNode
                   ) : timeInStatusSlot ? (
-                    <RelativeTimeLabel timestamp={resolveThreadActivityTimestamp(thread)} />
+                    <>
+                      <ThreadCostLabel costUsd={thread.source.costUsd} />
+                      <RelativeTimeLabel timestamp={resolveThreadActivityTimestamp(thread)} />
+                    </>
                   ) : null}
                 </span>
                 {hasStatusSlotControls ? (
