@@ -171,7 +171,7 @@ jobs:
           echo "Releasing z3 $SOURCE on $base as $base-z3.$n (versionCode $code)"
           echo "Ours, on $base:"
           git log --format='%h %an: %s' "$base..HEAD"
-          if git log --format=%an "$base..HEAD" | grep -vqx zyansheep; then
+          if git log --format=%an "$base..HEAD" | grep -viqx zyansheep; then
             echo "::error::z3 carries commits by someone other than zyansheep on top of $base"
             exit 1
           fi
