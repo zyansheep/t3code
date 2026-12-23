@@ -46,6 +46,7 @@ import * as ProviderRegistry from "../src/provider/ProviderRegistry.ts";
 import * as ScheduledTaskService from "../src/scheduledTasks/ScheduledTaskService.ts";
 import * as Scheduler from "../src/scheduling/Scheduler.ts";
 import * as SecretRequests from "../src/secrets/SecretRequests.ts";
+import * as UserActionRequests from "../src/userActions/UserActionRequests.ts";
 import * as ServerSettings from "../src/serverSettings.ts";
 import * as SourceControlProviderRegistry from "../src/sourceControl/SourceControlProviderRegistry.ts";
 import * as SourceControlRepositoryService from "../src/sourceControl/SourceControlRepositoryService.ts";
@@ -279,6 +280,10 @@ function makeScheduledTaskDepsLayer(options: ScheduledTaskDepsOptions = {}) {
           Effect.map(Effect.service(SecretRequests.SecretRequests), options.decorateSecretRequests),
         ).pipe(Layer.provide(layerBaseSecretRequests));
 
+  const layerUserActionRequests = UserActionRequests.layer.pipe(
+    Layer.provide(layerThreadManagement),
+  );
+
   const layerTaskFolders = TaskFolders.layer.pipe(
     Layer.provide(
       Layer.mergeAll(
@@ -387,6 +392,7 @@ function makeScheduledTaskDepsLayer(options: ScheduledTaskDepsOptions = {}) {
     layerThreadManagement,
     layerManagedFolders,
     layerSecretRequests,
+    layerUserActionRequests,
     layerSecretStore,
     layerProjectService,
   ).pipe(

@@ -2216,6 +2216,15 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:server:secrets:store-pasted",
       tag: WS_METHODS.secretsStorePasted,
     }),
+    answerUserActionRequest: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:user-actions:answer-request",
+      tag: WS_METHODS.userActionsAnswerRequest,
+      concurrency: {
+        mode: "singleFlight",
+        key: ({ environmentId, input }) =>
+          JSON.stringify([environmentId, input.threadId, input.turnItemId]),
+      },
+    }),
     answerFeedbackRequest: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:agent-feedback:answer-request",
       tag: WS_METHODS.agentFeedbackAnswerRequest,

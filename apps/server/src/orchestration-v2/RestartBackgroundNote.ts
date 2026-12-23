@@ -764,6 +764,17 @@ export function restartContinuationBlockReason(
           DateTime.Equivalence(item.completedAt, source.completedAt))),
   );
   if (waitingSecret) return "secret-request";
+  const waitingUserAction = projection.turnItems.some(
+    (item) =>
+      item.type === "user_action_request" &&
+      item.runId === source.id &&
+      (item.actionStatus === "pending" ||
+        (item.actionStatus === "cancelled" &&
+          item.completedAt !== null &&
+          source.completedAt !== null &&
+          DateTime.Equivalence(item.completedAt, source.completedAt))),
+  );
+  if (waitingUserAction) return "user-action-request";
 }
 
 export function isRestartContinuationSource(

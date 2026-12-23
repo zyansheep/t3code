@@ -58,6 +58,7 @@ import * as ProviderRegistry from "../src/provider/ProviderRegistry.ts";
 import * as ScheduledTaskService from "../src/scheduledTasks/ScheduledTaskService.ts";
 import * as Scheduler from "../src/scheduling/Scheduler.ts";
 import * as SecretRequests from "../src/secrets/SecretRequests.ts";
+import * as UserActionRequests from "../src/userActions/UserActionRequests.ts";
 import * as SecretResolver from "../src/secrets/SecretResolver.ts";
 import * as ServerSettings from "../src/serverSettings.ts";
 import * as SourceControlBuiltInDrivers from "../src/sourceControl/builtInDrivers.ts";
@@ -124,6 +125,7 @@ const layerVcsDerived = Layer.mergeAll(
   layerTerminalManager,
   Layer.fresh(HandoffGit.layer),
   SecretRequests.layer,
+  UserActionRequests.layer,
   Layer.fresh(PeerForwarding.layer),
   Layer.fresh(PeerLinkRequests.layer),
 ).pipe(Layer.provideMerge(layerSourceControlDrivers));

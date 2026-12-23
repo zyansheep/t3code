@@ -22,6 +22,7 @@ import type {
 import { OrchestratorMcpThreadReadResult } from "@t3tools/contracts/orchestratorMcp";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { SECRET_REQUEST_UNSAVED_NOTE } from "@t3tools/contracts/secretRequest";
+import { USER_ACTION_REQUEST_UNCOMPLETED_NOTE } from "@t3tools/contracts/userActionRequest";
 import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
 import {
   expandAssistantCitationsForProvider,
@@ -334,6 +335,36 @@ function makeSecretRequestItem(input: {
     secretStatus: input.secretStatus,
     startedAt: now,
     completedAt: input.secretStatus === "pending" ? null : now,
+    updatedAt: now,
+  };
+}
+
+function makeUserActionRequestItem(input: {
+  readonly id: TurnItemId;
+  readonly threadId: ThreadId;
+  readonly runId: RunId;
+  readonly actionStatus: "pending" | "completed" | "declined" | "cancelled";
+}): OrchestrationV2TurnItem {
+  return {
+    id: input.id,
+    threadId: input.threadId,
+    runId: input.runId,
+    nodeId: taskId,
+    providerThreadId: null,
+    providerTurnId: null,
+    nativeItemRef: null,
+    parentItemId: null,
+    ordinal: 1,
+    type: "user_action_request",
+    status: input.actionStatus === "pending" ? "waiting" : "completed",
+    title: "Approve browser sign-in",
+    label: "Approve browser sign-in",
+    reason: "Click Allow in the browser window.",
+    url: "https://accounts.example.com/verify",
+    actionLabel: "Open live view",
+    actionStatus: input.actionStatus,
+    startedAt: now,
+    completedAt: input.actionStatus === "pending" ? null : now,
     updatedAt: now,
   };
 }
@@ -1674,5 +1705,96 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
         expect(sends).toEqual([delegatedChildId]);
       }).pipe(Effect.provide(layer));
     }),
+  );
+
+  it.effect(
+    "requestUserAction records a card and returns completed, declined, cancelled or timed_out",
+    () =>
+      Effect.gen(function* () {
+        const outcomes = ["completed", "declined", "cancelled", "pending"] as const;
+        const results = yield* Effect.forEach(outcomes, (outcome) => {
+          const dispatched: Array<OrchestrationV2ServerCommand> = [];
+          const shell = makeShell({ threadId: parentThreadId, title: "Parent" });
+          const projection = () => {
+            const card = dispatched.find(
+              (command) => command.type === "user_action_request.record",
+            );
+            return makeProjection(shell, {
+              runs: [
+                makeRun({ id: activeRunId, ordinal: 1, status: "running", rootNodeId: taskId }),
+              ],
+              turnItems:
+                card === undefined
+                  ? []
+                  : [
+                      makeUserActionRequestItem({
+                        id: card.turnItemId,
+                        threadId: parentThreadId,
+                        runId: activeRunId,
+                        actionStatus: outcome,
+                      }),
+                    ],
+            });
+          };
+          let steerWaits = 0;
+          const layer = layerService({
+            getThreadRecords: () => Effect.sync(projection),
+            getThreadShell: () => Effect.succeed(shell),
+            dispatch: (command) =>
+              Effect.sync(() => {
+                dispatched.push(command);
+                return emptyDispatchResult;
+              }),
+            awaitActiveSteerDelivery: () =>
+              Effect.sync(() => {
+                steerWaits += 1;
+              }).pipe(Effect.andThen(Effect.never)),
+          });
+          return Effect.gen(function* () {
+            const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+            const request = yield* service
+              .requestUserAction(makeScope(), {
+                label: "Approve browser sign-in",
+                reason: "Click Allow in the browser window.",
+                url: "https://accounts.example.com/verify",
+                actionLabel: "Open live view",
+                timeoutMs: 1_000,
+              })
+              .pipe(Effect.forkChild({ startImmediately: true }));
+            yield* TestClock.adjust("2 seconds");
+            const result = yield* Fiber.join(request);
+            return {
+              result,
+              recorded: dispatched
+                .filter((command) => command.type === "user_action_request.record")
+                .map((command) => command.actionStatus),
+              steerWaits,
+            };
+          }).pipe(Effect.provide(layer));
+        });
+
+        expect(results).toEqual([
+          {
+            result: { status: "completed" },
+            recorded: ["pending"],
+            steerWaits: 0,
+          },
+          {
+            result: { status: "declined", note: USER_ACTION_REQUEST_UNCOMPLETED_NOTE.declined },
+            recorded: ["pending"],
+            steerWaits: 0,
+          },
+          {
+            result: { status: "cancelled", note: USER_ACTION_REQUEST_UNCOMPLETED_NOTE.cancelled },
+            recorded: ["pending"],
+            steerWaits: 1,
+          },
+          {
+            result: { status: "timed_out", note: USER_ACTION_REQUEST_UNCOMPLETED_NOTE.timed_out },
+            recorded: ["pending", "cancelled"],
+            steerWaits: 0,
+          },
+        ]);
+      }),
   );
 });

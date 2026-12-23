@@ -138,6 +138,11 @@ export const secretRequestsTotal = Metric.counter("t3_secret_requests_total", {
   incremental: true,
 });
 
+export const userActionRequestsTotal = Metric.counter("t3_user_action_requests_total", {
+  description: "External user actions agents asked users for, by how each request ended.",
+  incremental: true,
+});
+
 export const secretRefsConsumedTotal = Metric.counter("t3_secret_refs_consumed_total", {
   description: "Secret refs tools tried to use, by result.",
   incremental: true,

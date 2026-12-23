@@ -598,6 +598,23 @@ const T3_TOOL_SENTENCES: ReadonlyMap<string, T3ToolSentence> = new Map<string, T
     },
   ],
   [
+    "Ask for\nAsking for\nAsked for\na user action",
+    {
+      detail: ({ status }: { status: string }) =>
+        msg`${select(
+          { status },
+          {
+            inProgress: "Asking for a user action",
+            completed: "Asked for a user action",
+            failed: "Failed to ask for a user action",
+            declined: "Declined to ask for a user action",
+            stopped: "Stopped asking for a user action",
+            other: "Asking for a user action",
+          },
+        )}`,
+    },
+  ],
+  [
     "Create\nCreating\nCreated\nT3 threads",
     {
       detail: ({ status }: { status: string }) =>

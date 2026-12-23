@@ -601,6 +601,29 @@ export function summarizeT3ToolCalls(
           );
       break;
     }
+    case "user-action-request": {
+      const count = selected.length;
+      label = done
+        ? resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Asked for ${{ count }} user action`,
+                other: part`Asked for ${{ count }} user actions`,
+              },
+            )}`,
+          )
+        : resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Tried to ask for ${{ count }} user action`,
+                other: part`Tried to ask for ${{ count }} user actions`,
+              },
+            )}`,
+          );
+      break;
+    }
     case "worktree-handoff": {
       const count = countEntities(entityIds("worktreePath"));
       label = done

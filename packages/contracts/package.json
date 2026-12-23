@@ -88,6 +88,7 @@
     "./threadTitle": "./src/threadTitle.ts",
     "./usage": "./src/usage.ts",
     "./usageLimitSourceId": "./src/usageLimitSourceId.ts",
+    "./userActionRequest": "./src/userActionRequest.ts",
     "./vcs": "./src/vcs.ts",
     "./workflow": "./src/workflow.ts",
     "./workspaceFolders": "./src/workspaceFolders.ts",
