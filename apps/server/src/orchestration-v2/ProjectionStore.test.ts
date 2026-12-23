@@ -9058,6 +9058,79 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         assert.isTrue(shell?.pendingRuntimeRequest?.userOnly);
       }
 
+      yield* projectionStore.apply({
+        id: EventId.make("event:action:a"),
+        type: "turn-item.updated",
+        threadId,
+        runId,
+        nodeId,
+        driver,
+        occurredAt: now,
+        payload: {
+          id: TurnItemId.make("action:a"),
+          threadId,
+          runId,
+          nodeId,
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal: 5,
+          status: "waiting",
+          title: null,
+          startedAt: now,
+          completedAt: null,
+          updatedAt: DateTime.add(now, { seconds: 5 }),
+          type: "user_action_request",
+          label: "Approve sign-in",
+          reason: "Confirm in browser",
+          actionStatus: "pending",
+        },
+      });
+      yield* assertShellIndexCoversShells();
+      const actionShell = (yield* projectionStore.getShellSnapshot()).threads.find(
+        (thread) => thread.id === threadId,
+      );
+      const actionProjection = yield* projectionStore.getThreadProjection(threadId);
+      for (const shell of [
+        actionShell,
+        ProjectionStore.threadShellFromProjection(actionProjection),
+      ]) {
+        assert.equal(shell?.pendingRuntimeRequest?.id, "action:a");
+        assert.equal(shell?.pendingRuntimeRequest?.kind, "user_input");
+        assert.isTrue(shell?.pendingRuntimeRequest?.blocking);
+        assert.isTrue(shell?.pendingRuntimeRequest?.userOnly);
+      }
+      yield* projectionStore.apply({
+        id: EventId.make("event:action:a:done"),
+        type: "turn-item.updated",
+        threadId,
+        runId,
+        nodeId,
+        driver,
+        occurredAt: now,
+        payload: {
+          id: TurnItemId.make("action:a"),
+          threadId,
+          runId,
+          nodeId,
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal: 5,
+          status: "completed",
+          title: null,
+          startedAt: now,
+          completedAt: DateTime.add(now, { seconds: 6 }),
+          updatedAt: DateTime.add(now, { seconds: 6 }),
+          type: "user_action_request",
+          label: "Approve sign-in",
+          reason: "Confirm in browser",
+          actionStatus: "completed",
+        },
+      });
+
       const requestId = RuntimeRequestId.make(`request:${suffix}:async`);
       yield* projectionStore.apply({
         id: EventId.make(`event:${suffix}:async`),

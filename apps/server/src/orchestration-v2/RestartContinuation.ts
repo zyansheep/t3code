@@ -78,16 +78,28 @@ export function restartContinuationBlocked(
           turn.id === request.providerTurnId)),
   );
   if (waitingRequest) return true;
-  return projection.turnItems.some(
-    (item) =>
-      item.type === "secret_request" &&
-      item.runId === source.id &&
-      (item.secretStatus === "pending" ||
+  return projection.turnItems.some((item) => {
+    if (item.runId !== source.id) return false;
+    if (item.type === "secret_request") {
+      return (
+        item.secretStatus === "pending" ||
         (item.secretStatus === "cancelled" &&
           item.completedAt !== null &&
           source.completedAt !== null &&
-          DateTime.Equivalence(item.completedAt, source.completedAt))),
-  );
+          DateTime.Equivalence(item.completedAt, source.completedAt))
+      );
+    }
+    if (item.type === "user_action_request") {
+      return (
+        item.actionStatus === "pending" ||
+        (item.actionStatus === "cancelled" &&
+          item.completedAt !== null &&
+          source.completedAt !== null &&
+          DateTime.Equivalence(item.completedAt, source.completedAt))
+      );
+    }
+    return false;
+  });
 }
 
 /** A Stop from the user, or from the parent that delegated the task, that a restart cut short. */
@@ -255,7 +267,7 @@ export const continueRestartedRun = Effect.fn("RestartContinuation.continueResta
     const projection = yield* threads.getThreadRecords(
       input.threadId,
       ["messages", "runs", "providerTurns", "attempts", "runtimeRequests", "turnItems"],
-      { messageIds: [messageId], turnItemTypes: ["secret_request"] },
+      { messageIds: [messageId], turnItemTypes: ["secret_request", "user_action_request"] },
     );
     if (
       !resolveProjectSettings(enabled, projection.thread.projectId).settings

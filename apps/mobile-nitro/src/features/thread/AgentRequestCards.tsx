@@ -23,6 +23,13 @@ import {
   type SecretRequestSource,
 } from "@t3tools/client-runtime/secret-request";
 import {
+  userActionRequestAnswerInput,
+  userActionRequestDisplay,
+  userActionRequestFailureMessage,
+  userActionRequestLink,
+  type UserActionRequestItem,
+} from "@t3tools/client-runtime/user-action-request";
+import {
   isAtomCommandInterrupted,
   runAtomCommand,
   squashAtomCommandFailure,
@@ -32,6 +39,7 @@ import {
   isHandoffRequestActivityGroup,
   isLinkRequestActivityGroup,
   isSecretRequestActivityGroup,
+  isUserActionRequestActivityGroup,
   type ThreadFeedEntry,
 } from "@t3tools/client-runtime/work-log/thread-feed";
 import {
@@ -71,6 +79,7 @@ type ActivityGroup = Extract<ThreadFeedEntry, { type: "activity-group" }>;
 /** The feed entries apps/mobile draws as an agent's request card instead of work rows. */
 export const isAgentRequestActivityGroup = (entry: ActivityGroup) =>
   isSecretRequestActivityGroup(entry) ||
+  isUserActionRequestActivityGroup(entry) ||
   isFeedbackRequestActivityGroup(entry) ||
   isHandoffRequestActivityGroup(entry) ||
   isLinkRequestActivityGroup(entry);
@@ -84,6 +93,8 @@ export function AgentRequestCard(props: {
   const content =
     projectedItem.item.type === "secret_request" ? (
       <SecretRequestCard environmentId={props.environmentId} projectedItem={projectedItem} />
+    ) : projectedItem.item.type === "user_action_request" ? (
+      <UserActionRequestCard environmentId={props.environmentId} projectedItem={projectedItem} />
     ) : projectedItem.item.type === "feedback_request" ? (
       <FeedbackRequestCard environmentId={props.environmentId} projectedItem={projectedItem} />
     ) : projectedItem.item.type === "handoff_request" ? (
@@ -134,6 +145,113 @@ function Chip(props: {
 
 const NO_SOURCES: ReadonlyArray<SecretRequestSource> = [];
 const answerOptions = { reportFailure: false, reportDefect: false } as const;
+
+function UserActionRequestCard(props: {
+  readonly environmentId: EnvironmentId;
+  readonly projectedItem: OrchestrationV2ProjectedTurnItem;
+}) {
+  const m = useMessages();
+  const { item, visibility } = props.projectedItem;
+  if (item.type !== "user_action_request") return null;
+  const display = userActionRequestDisplay(item, visibility, m);
+  if (display.kind === "pending") {
+    return <PendingUserActionRequest environmentId={props.environmentId} item={item} />;
+  }
+  return (
+    <RequestOutcome
+      icon={
+        display.kind === "pending-elsewhere"
+          ? "globe"
+          : display.outcome === "completed"
+            ? "checkmark"
+            : "minus"
+      }
+      label={`${item.label} · ${display.label}`}
+    />
+  );
+}
+
+function PendingUserActionRequest(props: {
+  readonly environmentId: EnvironmentId;
+  readonly item: UserActionRequestItem;
+}) {
+  const theme = useTheme();
+  const m = useMessages();
+  const { item } = props;
+  const canAnswer = useAtomValue(
+    serverEnvironment.answerUserActionRequest.permissionAtom(props.environmentId),
+  );
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  // Two taps can land before a re-render; this guard is synchronous.
+  const inFlight = useRef(false);
+  const disabled = submitting || !canAnswer;
+
+  const send = async (type: "complete" | "decline") => {
+    if (inFlight.current || !canAnswer) return;
+    inFlight.current = true;
+    setSubmitting(true);
+    setError(null);
+    const result = await runAtomCommand(
+      appAtomRegistry,
+      serverEnvironment.answerUserActionRequest,
+      {
+        environmentId: props.environmentId,
+        input: userActionRequestAnswerInput(item, type),
+      },
+      answerOptions,
+    ).finally(() => {
+      inFlight.current = false;
+      setSubmitting(false);
+    });
+    if (result._tag === "Success" || isAtomCommandInterrupted(result)) return;
+    setError(userActionRequestFailureMessage(squashAtomCommandFailure(result), mNow));
+  };
+
+  const link = userActionRequestLink(item);
+
+  return (
+    <Card>
+      <RequestTitle title={item.label} detail={item.reason} />
+      {link !== null ? (
+        <View layout={{ gap: 4 }}>
+          <Button
+            label={item.actionLabel ?? m(msg`Open ${{ host: link.host }}`)}
+            tone="secondary"
+            fullWidth
+            onPress={() => openUrl(link.href)}
+          />
+          {item.url !== undefined ? (
+            <Text fontSize={12} color={theme.muted}>
+              {item.url}
+            </Text>
+          ) : null}
+        </View>
+      ) : null}
+      {error !== null ? (
+        <RequestError message={error} />
+      ) : !canAnswer ? (
+        <RequestNote>
+          {m(msg("Only someone who can run agents on this machine can confirm or decline."))}
+        </RequestNote>
+      ) : null}
+      <Button
+        label={m(msg("Done"))}
+        tone="primary"
+        fullWidth
+        disabled={disabled}
+        onPress={() => void send("complete")}
+      />
+      <Button
+        label={m(msg("Decline"))}
+        tone="text"
+        fullWidth
+        disabled={disabled}
+        onPress={() => void send("decline")}
+      />
+    </Card>
+  );
+}
 
 function SecretRequestCard(props: {
   readonly environmentId: EnvironmentId;

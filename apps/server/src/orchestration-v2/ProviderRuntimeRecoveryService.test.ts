@@ -365,6 +365,17 @@ it.effect(
           reason: "Used as GH_TOKEN.",
         },
         {
+          id: "turn-item:user-action-request:recovery",
+          threadId,
+          runId,
+          nodeId: null,
+          type: "user_action_request",
+          status: "waiting",
+          actionStatus: "pending",
+          label: "Approve browser sign-in",
+          reason: "Confirm the prompt in the browser.",
+        },
+        {
           id: "turn-item:link-request:recovery",
           threadId,
           runId,
@@ -430,6 +441,12 @@ it.effect(
       const secret = cards.find((card) => card.type === "secret_request");
       assert.equal(secret?.status, "cancelled");
       assert.equal(secret?.type === "secret_request" ? secret.secretStatus : null, "cancelled");
+      const userAction = cards.find((card) => card.type === "user_action_request");
+      assert.equal(userAction?.status, "cancelled");
+      assert.equal(
+        userAction?.type === "user_action_request" ? userAction.actionStatus : null,
+        "cancelled",
+      );
       // Nothing in memory waits on a link or feedback card; the user can still answer it.
       // Claude never reported reading the steer, so the orchestrator queues it.
       assert.deepEqual(

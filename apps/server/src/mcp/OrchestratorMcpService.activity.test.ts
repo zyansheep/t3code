@@ -10,6 +10,7 @@ import {
   RunId,
   ScheduledTaskId,
   SECRET_REQUEST_UNSAVED_NOTE,
+  USER_ACTION_REQUEST_UNCOMPLETED_NOTE,
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts";
@@ -1419,4 +1420,105 @@ it("requestSecret delivers a fields card as one file per field", async () => {
       fields,
     });
   }).pipe(Effect.provide(layer), Effect.runPromise);
+});
+
+it("requestUserAction records a card and returns completed, declined, cancelled or timed_out", async () => {
+  const outcomes = ["completed", "declined", "cancelled", "pending"] as const;
+  const results = await Effect.forEach(outcomes, (outcome) => {
+    const dispatched: Array<{
+      readonly type: string;
+      readonly turnItemId?: string;
+      readonly actionStatus?: string;
+    }> = [];
+    const projection = () => {
+      const card = dispatched.find((command) => command.type === "user_action_request.record");
+      return {
+        thread: baseThread({
+          threadId: parentThreadId,
+          title: "Parent",
+          instanceId: parentInstanceId,
+          model: "gpt-5.4",
+        }),
+        runs: [
+          { ...makeRun({ id: activeRunId, ordinal: 1, status: "running" }), rootNodeId: taskId },
+        ],
+        visibleTurnItems: [],
+        turnItems:
+          card === undefined
+            ? []
+            : [{ type: "user_action_request", id: card.turnItemId, actionStatus: outcome }],
+        providerTurns: [],
+        runtimeRequests: [],
+        messages: [],
+        contextTransfers: [],
+        subagents: [],
+        updatedAt: now,
+      } as unknown as OrchestrationV2ThreadProjection;
+    };
+    let steerWaits = 0;
+    const layer = layerOrchestratorService.pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          Layer.mock(ThreadManagementService.ThreadManagementService)({
+            getThreadRecords: () => Effect.sync(projection),
+            getThreadShell: () =>
+              Effect.sync(() => projection().thread as unknown as OrchestrationV2ThreadShell),
+            dispatch: (command) => Effect.sync(() => void dispatched.push(command) as never),
+            awaitActiveSteerDelivery: () =>
+              Effect.sync(() => {
+                steerWaits += 1;
+              }).pipe(Effect.andThen(Effect.never)),
+          } satisfies Partial<ThreadManagementService.ThreadManagementService["Service"]>),
+          ServerSettings.layerTest(),
+          Layer.mock(ProviderRegistry.ProviderRegistry)({
+            getProviders: Effect.succeed([]),
+          } satisfies Partial<ProviderRegistry.ProviderRegistry["Service"]>),
+          Layer.mock(ProjectService.ProjectService)({}),
+          Layer.mock(SecretRequests.SecretRequests)({}),
+          Layer.mock(RemoteDelegation.RemoteDelegation)({}),
+          Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
+          Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistryV2)({}),
+          NodeCrypto.layer,
+        ),
+      ),
+    );
+    return Effect.gen(function* () {
+      const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+      const request = yield* service
+        .requestUserAction(makeScope(), {
+          label: "Approve browser sign-in",
+          reason: "Click Allow in the browser window.",
+          url: "https://accounts.example.com/verify",
+          actionLabel: "Open live view",
+          timeoutMs: 1_000,
+        })
+        .pipe(Effect.forkChild({ startImmediately: true }));
+      yield* TestClock.adjust("2 seconds");
+      const result = yield* Fiber.join(request);
+      return { result, recorded: dispatched.map((command) => command.actionStatus), steerWaits };
+    }).pipe(Effect.provide(Layer.merge(layer, TestClock.layer())));
+  }).pipe(Effect.runPromise);
+
+  expect(results).toEqual([
+    {
+      result: { status: "completed" },
+      recorded: ["pending"],
+      steerWaits: 0,
+    },
+    {
+      result: { status: "declined", note: USER_ACTION_REQUEST_UNCOMPLETED_NOTE.declined },
+      recorded: ["pending"],
+      steerWaits: 0,
+    },
+    {
+      result: { status: "cancelled", note: USER_ACTION_REQUEST_UNCOMPLETED_NOTE.cancelled },
+      recorded: ["pending"],
+      steerWaits: 1,
+    },
+    {
+      result: { status: "timed_out", note: USER_ACTION_REQUEST_UNCOMPLETED_NOTE.timed_out },
+      recorded: ["pending", "cancelled"],
+      steerWaits: 0,
+    },
+  ]);
 });

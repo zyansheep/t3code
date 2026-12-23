@@ -132,6 +132,10 @@
       "types": "./src/secretRequest.ts",
       "default": "./src/secretRequest.ts"
     },
+    "./user-action-request": {
+      "types": "./src/userActionRequest.ts",
+      "default": "./src/userActionRequest.ts"
+    },
     "./feedback-request": {
       "types": "./src/feedbackRequest.ts",
       "default": "./src/feedbackRequest.ts"

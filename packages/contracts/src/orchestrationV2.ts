@@ -1997,6 +1997,24 @@ const OrchestrationV2SecretRequestFields = {
   secretStatus: OrchestrationV2SecretRequestStatus,
 } as const;
 
+export const OrchestrationV2UserActionRequestStatus = Schema.Literals([
+  "pending",
+  "completed",
+  "declined",
+  "cancelled",
+]);
+export type OrchestrationV2UserActionRequestStatus =
+  typeof OrchestrationV2UserActionRequestStatus.Type;
+
+const OrchestrationV2UserActionRequestFields = {
+  type: Schema.Literal("user_action_request"),
+  label: TrimmedNonEmptyString,
+  reason: Schema.String,
+  url: Schema.optional(Schema.String),
+  actionLabel: Schema.optional(TrimmedNonEmptyString),
+  actionStatus: OrchestrationV2UserActionRequestStatus,
+} as const;
+
 export const OrchestrationV2LinkRequestStatus = Schema.Literals([
   "pending",
   "linked",
@@ -2277,6 +2295,10 @@ export const OrchestrationV2TurnItem = Schema.Union([
   Schema.Struct({
     ...OrchestrationV2TurnItemBaseFields,
     ...OrchestrationV2SecretRequestFields,
+  }),
+  Schema.Struct({
+    ...OrchestrationV2TurnItemBaseFields,
+    ...OrchestrationV2UserActionRequestFields,
   }),
   Schema.Struct({
     ...OrchestrationV2TurnItemBaseFields,
@@ -3331,6 +3353,10 @@ export const OrchestrationV2TurnItemJson = Schema.Union([
   Schema.Struct({
     ...OrchestrationV2TurnItemJsonBaseFields,
     ...OrchestrationV2SecretRequestFields,
+  }),
+  Schema.Struct({
+    ...OrchestrationV2TurnItemJsonBaseFields,
+    ...OrchestrationV2UserActionRequestFields,
   }),
   Schema.Struct({
     ...OrchestrationV2TurnItemJsonBaseFields,
@@ -4435,6 +4461,19 @@ const OrchestrationV2InternalCommand = Schema.Union([
     delivery: Schema.optional(OrchestrationV2SecretRequestDelivery),
     fields: Schema.optional(Schema.Array(OrchestrationV2SecretRequestField)),
     secretStatus: OrchestrationV2SecretRequestStatus,
+  }),
+  Schema.Struct({
+    type: Schema.Literal("user_action_request.record"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    runId: RunId,
+    nodeId: NodeId,
+    turnItemId: TurnItemId,
+    label: TrimmedNonEmptyString,
+    reason: Schema.String,
+    url: Schema.optional(Schema.String),
+    actionLabel: Schema.optional(TrimmedNonEmptyString),
+    actionStatus: OrchestrationV2UserActionRequestStatus,
   }),
   /** Internal so no client can mark a report sent without it being stored and sent. */
   Schema.Struct({
