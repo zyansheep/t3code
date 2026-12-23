@@ -34,6 +34,7 @@ import {
   ThreadPullRequestLinkSource,
 } from "./threadPullRequest.ts";
 import { secretRequestPageUrl } from "./secretRequest.ts";
+import { userActionRequestPageUrl } from "./userActionRequest.ts";
 import { hasOnlyPairedSurrogates } from "./threadMetadataMcp.ts";
 import { LastThreadTitleRegeneration, ThreadTitleRegeneration } from "./threadTitle.ts";
 import {
@@ -1001,6 +1002,51 @@ export const OrchestratorMcpRequestSecretResult = Schema.Union([
   }),
 ]);
 export type OrchestratorMcpRequestSecretResult = typeof OrchestratorMcpRequestSecretResult.Type;
+
+export const OrchestratorMcpRequestUserActionInput = Schema.Struct({
+  label: TrimmedNonEmptyString.annotate({
+    description: "Card title, such as 'Approve sign-in in browser'.",
+  }),
+  reason: TrimmedNonEmptyString.annotate({
+    description: "What the user needs to do. A link goes in `url`.",
+  }),
+  url: Schema.optional(
+    TrimmedNonEmptyString.check(
+      Schema.makeFilter((value) => userActionRequestPageUrl(value) !== null, {
+        expected: "an http(s) URL",
+      }),
+    ),
+  ).annotate({
+    description: "Page to open for the action. Shown as a button.",
+  }),
+  actionLabel: Schema.optional(TrimmedNonEmptyString).annotate({
+    description: "Custom button text for `url`, such as 'Open live view'.",
+  }),
+  /** Default 10 minutes. */
+  timeoutMs: Schema.optional(
+    Schema.Int.check(Schema.isBetween({ minimum: 1_000, maximum: 60 * 60 * 1_000 })),
+  ),
+  clientRequestId: Schema.optional(OrchestratorMcpClientRequestId).annotate({
+    description: "Retry key.",
+  }),
+});
+export type OrchestratorMcpRequestUserActionInput =
+  typeof OrchestratorMcpRequestUserActionInput.Type;
+
+export const OrchestratorMcpRequestUserActionResult = Schema.Union([
+  Schema.Struct({
+    status: Schema.Literal("completed"),
+  }),
+  Schema.Struct({
+    status: Schema.Literals(["declined", "cancelled", "timed_out"]).annotate({
+      description:
+        "declined: user chose not to; don't ask again. cancelled: ended with the run. timed_out: no answer in time. After cancelled or timed_out, ask again with a new `clientRequestId` only if still needed.",
+    }),
+    note: Schema.optional(Schema.String).annotate({ description: "What to do next." }),
+  }),
+]);
+export type OrchestratorMcpRequestUserActionResult =
+  typeof OrchestratorMcpRequestUserActionResult.Type;
 
 export const OrchestratorMcpEnvironmentLinkInput = Schema.Struct({
   environmentId: Schema.optional(EnvironmentId).annotate({

@@ -27,6 +27,8 @@ import {
   type OrchestratorMcpDeleteScheduledTaskInput,
   type OrchestratorMcpRequestSecretInput,
   type OrchestratorMcpRequestSecretResult,
+  type OrchestratorMcpRequestUserActionInput,
+  type OrchestratorMcpRequestUserActionResult,
   type OrchestratorMcpDeleteScheduledTaskResult,
   type OrchestratorMcpListScheduledTasksResult,
   type OrchestratorMcpScheduledTask,
@@ -67,6 +69,7 @@ import {
   latestProviderTurnForAttempt,
   resolveProjectProviderInstanceEnabled,
   SECRET_REQUEST_UNSAVED_NOTE,
+  USER_ACTION_REQUEST_UNCOMPLETED_NOTE,
 } from "@t3tools/contracts";
 import { getProviderOptionCurrentValue, withLegacyUltracodeEffort } from "@t3tools/shared/model";
 import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
@@ -244,6 +247,10 @@ export interface OrchestratorMcpServiceShape {
     scope: McpInvocationScope,
     input: OrchestratorMcpRequestSecretInput,
   ) => Effect.Effect<OrchestratorMcpRequestSecretResult, OrchestratorMcpFailure>;
+  readonly requestUserAction: (
+    scope: McpInvocationScope,
+    input: OrchestratorMcpRequestUserActionInput,
+  ) => Effect.Effect<OrchestratorMcpRequestUserActionResult, OrchestratorMcpFailure>;
   readonly listThreads: (
     scope: McpInvocationScope,
     input: OrchestratorMcpThreadListInput,
@@ -1310,6 +1317,8 @@ function turnItemText(item: OrchestrationV2TurnItem): string | null {
       return `Created thread ${item.targetThreadId} with ${item.targetProviderInstanceId} (${item.targetModel}).`;
     case "secret_request":
       return `Asked the user for ${item.label}: ${item.secretStatus}.`;
+    case "user_action_request":
+      return `Asked the user to complete ${item.label}: ${item.actionStatus}.`;
     case "feedback_request":
       return `Asked the user to approve a ${item.preview.kind} report about ${item.preview.subject} for the T3 team: ${item.feedbackStatus}.`;
     case "handoff_request":
@@ -2970,6 +2979,154 @@ const make = Effect.gen(function* () {
       }
       return { status, secretRef: secretRef.value };
     }),
+
+    requestUserAction: Effect.fn("OrchestratorMcpService.requestUserAction")(
+      function* (scope, input) {
+        const { scope: threadScope, parent } = yield* loadThreadCaller(
+          scope,
+          "request_user_action",
+        );
+        const threadId = threadScope.thread.threadId;
+        const run = ThreadManagementService.latestActiveRun(parent);
+        if (
+          run === undefined ||
+          run.rootNodeId === null ||
+          run.providerInstanceId !== threadScope.thread.providerInstanceId
+        ) {
+          return yield* failure(
+            "parent_not_active",
+            "Asking for a user action requires an active run owned by this MCP provider session.",
+          );
+        }
+        const runId = run.id;
+        const nodeId = run.rootNodeId;
+        const key = `${runId}:${yield* requestKey(input.clientRequestId)}`;
+        const turnItemId = TurnItemId.make(
+          `turn-item:user-action-request:${stablePart(threadId)}:${stablePart(key)}`,
+        );
+        const record = (actionStatus: "pending" | "cancelled") =>
+          threadManagement
+            .dispatch({
+              type: "user_action_request.record",
+              commandId: stableCommandId({
+                scope,
+                requestKey: key,
+                operation: `user-action-${actionStatus}`,
+              }),
+              threadId,
+              runId,
+              nodeId,
+              turnItemId,
+              label: input.label,
+              reason: input.reason,
+              ...(input.url === undefined ? {} : { url: input.url }),
+              ...(input.actionLabel === undefined ? {} : { actionLabel: input.actionLabel }),
+              actionStatus,
+            })
+            .pipe(
+              Effect.mapError((error) =>
+                failure(
+                  "orchestration_error",
+                  `Could not record the user action request: ${errorMessage(error)}`,
+                ),
+              ),
+            );
+        const closeCard = record("cancelled").pipe(
+          Effect.catch((error) =>
+            Effect.logWarning("Could not close a user action request card", {
+              error: error.message,
+            }),
+          ),
+        );
+
+        const answered = yield* Effect.acquireUseRelease(
+          record("pending"),
+          () =>
+            Effect.gen(function* () {
+              while (true) {
+                const projection = yield* threadManagement
+                  .getThreadRecords(threadId, ["runs", "turnItems"], {
+                    turnItemTypes: ["user_action_request"],
+                    messageRoles: [],
+                  })
+                  .pipe(
+                    Effect.mapError((error) =>
+                      failure(
+                        "orchestration_error",
+                        `Unable to read the user action request: ${errorMessage(error)}`,
+                      ),
+                    ),
+                  );
+                const item = projection.turnItems.find((candidate) => candidate.id === turnItemId);
+                const current = projection.runs.find((candidate) => candidate.id === runId);
+                if (item?.type === "user_action_request" && item.actionStatus !== "pending") {
+                  if (item.actionStatus !== "cancelled") {
+                    return { kind: "answered" as const, status: item.actionStatus };
+                  }
+                  return current !== undefined &&
+                    !ThreadManagementService.isTerminalRunStatus(current.status) &&
+                    current.rootNodeId === nodeId
+                    ? { kind: "cancelled_in_run" as const }
+                    : { kind: "cancelled" as const };
+                }
+                if (
+                  current === undefined ||
+                  ThreadManagementService.isTerminalRunStatus(current.status)
+                ) {
+                  yield* record("cancelled");
+                  return { kind: "cancelled" as const };
+                }
+                if (current.rootNodeId !== nodeId) {
+                  yield* record("cancelled");
+                  return { kind: "cancelled" as const };
+                }
+                yield* Effect.sleep(Duration.millis(SECRET_REQUEST_POLL_INTERVAL_MS));
+              }
+            }).pipe(
+              Effect.timeoutOption(
+                Duration.millis(
+                  Math.min(
+                    input.timeoutMs ?? DEFAULT_SECRET_REQUEST_TIMEOUT_MS,
+                    MAX_SECRET_REQUEST_TIMEOUT_MS,
+                  ),
+                ),
+              ),
+            ),
+          (_, exit) =>
+            Exit.isSuccess(exit) && Option.isSome(exit.value) ? Effect.void : closeCard,
+        );
+        if (Option.isSome(answered) && answered.value.kind === "cancelled_in_run") {
+          yield* threadManagement
+            .awaitActiveSteerDelivery(threadId)
+            .pipe(Effect.timeoutOption(Duration.millis(SECRET_REQUEST_STEER_DELIVERY_WAIT_MS)));
+        }
+        const status = Option.isSome(answered)
+          ? answered.value.kind === "answered"
+            ? answered.value.status
+            : ("cancelled" as const)
+          : yield* threadManagement
+              .getThreadRecords(threadId, ["turnItems"], {
+                turnItemTypes: ["user_action_request"],
+                messageRoles: [],
+              })
+              .pipe(
+                Effect.map((records) => {
+                  const item = records.turnItems.find((candidate) => candidate.id === turnItemId);
+                  return item?.type === "user_action_request" &&
+                    (item.actionStatus === "completed" || item.actionStatus === "declined")
+                    ? item.actionStatus
+                    : ("timed_out" as const);
+                }),
+                Effect.orElseSucceed(() => "timed_out" as const),
+              );
+        yield* Effect.annotateCurrentSpan({ "user_action_request.status": status });
+        yield* Metrics.increment(Metrics.userActionRequestsTotal, { status });
+        if (status !== "completed") {
+          return { status, note: USER_ACTION_REQUEST_UNCOMPLETED_NOTE[status] };
+        }
+        return { status };
+      },
+    ),
 
     capabilities: Effect.fn("OrchestratorMcpService.capabilities")(function* (scope, input = {}) {
       const { parent, limits } = yield* loadCaller(scope, []);
