@@ -232,11 +232,21 @@ jobs:
         run: node apps/web/node_modules/playwright/cli.js install --with-deps --only-shell chromium
 
       - name: Check our changes against the nightly tag
-        env:
-          # Lockfile-free unused-patch resolution can hit upstream npm peer-dep drift in unrelated
-          # packages (such as apps/docs) when replaying onto an older nightly tag.
-          npm_config_strict_peer_dependencies: "false"
-        run: vp run check:changed "$BASE"
+        run: |
+          # Upstream pinned blume@2.2.7>@astrojs/mdx after v0.1.15-nightly so lockfile-free
+          # unused-patch checks do not fail on newer @astrojs/mdx peer-dep drift in apps/docs.
+          # Apply it only after setup-ci-deps (--frozen-lockfile) when replaying onto an older tag.
+          if ! grep -qF '"blume@2.2.7>@astrojs/mdx"' pnpm-workspace.yaml; then
+            node -e '
+              const fs = require("node:fs");
+              const p = "pnpm-workspace.yaml";
+              const s = fs.readFileSync(p, "utf8");
+              const anchor = "  unenv: 2.0.0-rc.24\n";
+              if (!s.includes(anchor)) process.exit(0);
+              fs.writeFileSync(p, s.replace(anchor, anchor + "  \"blume@2.2.7>@astrojs/mdx\": 8.1.6\n"));
+            '
+          fi
+          vp run check:changed "$BASE"
 
   desktop:
     name: Build the AppImage and the t3 CLI
