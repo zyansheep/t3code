@@ -232,6 +232,10 @@ jobs:
         run: node apps/web/node_modules/playwright/cli.js install --with-deps --only-shell chromium
 
       - name: Check our changes against the nightly tag
+        env:
+          # Lockfile-free unused-patch resolution can hit upstream npm peer-dep drift in unrelated
+          # packages (such as apps/docs) when replaying onto an older nightly tag.
+          npm_config_strict_peer_dependencies: "false"
         run: vp run check:changed "$BASE"
 
   desktop:
