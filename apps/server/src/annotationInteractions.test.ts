@@ -24,7 +24,10 @@ import {
   forwardAnnotationInteractions,
   getAnnotationStatus,
   nextAnnotationReview,
+  posthocWeaveProviderEnv,
   setAnnotationEnglish,
+  setAnnotationThread,
+  weaveAnnotation,
 } from "./annotationInteractions.ts";
 
 const COLLECTOR = "http://collector.test:7853/v1/interactions";
@@ -857,6 +860,120 @@ it.layer(NodeServices.layer)("while the collector is out of reach", (it) => {
           intensity_chat: { level, until: T0 + 3 * HOUR, at: T0, source: "t3" },
         })),
       );
+    }),
+  );
+});
+
+describe("post-hoc chat weaving", () => {
+  it("suppresses the working-model prompt hook when a collector URL is configured unless forced", () => {
+    assert.deepStrictEqual(posthocWeaveProviderEnv({}), {});
+    assert.deepStrictEqual(posthocWeaveProviderEnv({ T3CODE_ANNOTATION_EVENTS_URL: "  " }), {});
+    assert.deepStrictEqual(posthocWeaveProviderEnv({ T3CODE_ANNOTATION_EVENTS_URL: COLLECTOR }), {
+      JAPANESE_WEAVE_OFF: "1",
+    });
+    assert.deepStrictEqual(
+      posthocWeaveProviderEnv({
+        T3CODE_ANNOTATION_EVENTS_URL: COLLECTOR,
+        JAPANESE_WEAVE_FORCE: "1",
+      }),
+      {},
+    );
+  });
+
+  it.effect("proxies POST /v1/weave, caches full results, and invalidates on POST /v1/thread", () =>
+    Effect.gen(function* () {
+      const requests: Array<{ method: string; path: string; body: string }> = [];
+      let threadOff = false;
+      const client = HttpClient.make((request) => {
+        const path = new URL(request.url).pathname;
+        const body =
+          request.body._tag === "Uint8Array" ? new TextDecoder().decode(request.body.body) : "";
+        requests.push({ method: request.method, path, body });
+        if (path === "/v1/thread") {
+          const parsed = JSON.parse(body) as { off: boolean };
+          threadOff = parsed.off;
+          return Effect.succeed(
+            HttpClientResponse.fromWeb(
+              request,
+              new Response(
+                JSON.stringify({ ok: true, thread: { off: threadOff, at: 1000, source: "t3" } }),
+                { status: 200, headers: { "content-type": "application/json" } },
+              ),
+            ),
+          );
+        }
+        const parsed = JSON.parse(body) as { text: string; mode: string };
+        const answer = threadOff
+          ? { ok: true, text: parsed.text, woven: false, phase: "off" }
+          : {
+              ok: true,
+              text: `${parsed.text} <abbr data-on="0" data-en="ok" title="ok">${parsed.mode}</abbr>`,
+              woven: true,
+              phase: parsed.mode === "fast" ? "sure" : "full",
+              model: parsed.mode === "full" ? "claude-haiku-5-5" : null,
+              cached: false,
+            };
+        return Effect.succeed(
+          HttpClientResponse.fromWeb(
+            request,
+            new Response(JSON.stringify(answer), {
+              status: 200,
+              headers: { "content-type": "application/json" },
+            }),
+          ),
+        );
+      });
+
+      const envLayer = Layer.merge(
+        Layer.succeed(HttpClient.HttpClient, client),
+        serverLayer({ T3CODE_ANNOTATION_EVENTS_URL: COLLECTOR }),
+      );
+      const run = <A, E>(
+        effect: Effect.Effect<A, E, HttpClient.HttpClient | ServerConfig.ServerConfig>,
+      ) => effect.pipe(Effect.provide(envLayer));
+
+      const text = "Server weave test message with enough words to weave cleanly.";
+      const fast = yield* run(weaveAnnotation({ text, session: "thread-weave-1", mode: "fast" }));
+      assert.strictEqual(fast.phase, "sure");
+      assert.strictEqual(fast.woven, true);
+
+      // Full call upgrades cache; second full call hits server cache with no new collector request.
+      const full = yield* run(weaveAnnotation({ text, session: "thread-weave-1", mode: "full" }));
+      assert.strictEqual(full.phase, "full");
+      assert.strictEqual(full.model, "claude-haiku-5-5");
+      assert.strictEqual(requests.length, 2);
+
+      const cached = yield* run(weaveAnnotation({ text, session: "thread-weave-1", mode: "full" }));
+      assert.strictEqual(cached.cached, true);
+      assert.strictEqual(cached.text, full.text);
+      assert.strictEqual(requests.length, 2);
+
+      // Turning the thread off invalidates cached weaves for that session.
+      const toggled = yield* run(setAnnotationThread({ session: "thread-weave-1", off: true }));
+      assert.strictEqual(toggled.off, true);
+      const afterOff = yield* run(
+        weaveAnnotation({ text, session: "thread-weave-1", mode: "full" }),
+      );
+      assert.strictEqual(afterOff.phase, "off");
+      assert.strictEqual(afterOff.text, text);
+      assert.strictEqual(requests.length, 4);
+    }),
+  );
+
+  it.effect("fails with not configured when T3CODE_ANNOTATION_EVENTS_URL is empty", () =>
+    Effect.gen(function* () {
+      const client = HttpClient.make(() => Effect.die("unexpected http call"));
+      const exit = yield* Effect.exit(
+        weaveAnnotation({ text: "Unconfigured collector test text." }).pipe(
+          Effect.provide(
+            Layer.merge(
+              Layer.succeed(HttpClient.HttpClient, client),
+              serverLayer({ T3CODE_ANNOTATION_EVENTS_URL: "" }),
+            ),
+          ),
+        ),
+      );
+      assert.strictEqual(exit._tag, "Failure");
     }),
   );
 });

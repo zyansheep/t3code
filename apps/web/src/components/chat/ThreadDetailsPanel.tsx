@@ -364,7 +364,10 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
             <div className="group/details-items">
               <ThreadDetailsBlocks order={order} blocks={blocks} />
               {density !== "essential" ? (
-                <ThreadJapanesePanel environmentId={props.environmentId} />
+                <ThreadJapanesePanel
+                  environmentId={props.environmentId}
+                  threadId={props.threadId}
+                />
               ) : null}
 
               {/* Shown only when no section above has content, so an emptied card can be refilled.

@@ -2,7 +2,7 @@ import {
   AnnotationIntensityError,
   type AnnotationStatus,
 } from "@t3tools/contracts/annotationInteractions";
-import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
@@ -16,6 +16,7 @@ import {
   adjustAnnotationIntensity,
   getAnnotationStatus,
   setAnnotationEnglish,
+  setAnnotationThread,
 } from "../../state/annotationInteractions";
 import { ThreadJapanesePanel } from "./ThreadJapanesePanel";
 
@@ -25,6 +26,7 @@ type Answer = AsyncResult.AsyncResult<unknown, AnnotationIntensityError>;
 const collector = {
   status: vi.fn<(request: Request<object>) => Answer>(),
   english: vi.fn<(request: Request<{ on: boolean }>) => Answer>(),
+  thread: vi.fn<(request: Request<{ session: string; off: boolean }>) => Answer>(),
   step: vi.fn<
     (request: Request<{ step: 1 | -1; surface?: "chat" | "sentences" | undefined }>) => Answer
   >(),
@@ -53,6 +55,11 @@ function setup(status: AnnotationStatus): Disposable {
     .mockImplementation(({ input }) =>
       AsyncResult.success({ on: input.on, until: input.on ? NOW + 60 * MINUTE : 0, at: NOW }),
     );
+  collector.thread
+    .mockReset()
+    .mockImplementation(({ input }) =>
+      AsyncResult.success({ off: input.off, at: NOW, source: "t3" }),
+    );
   const levels = { chat: status.intensity.level, sentences: status.sentences?.level ?? 0 };
   collector.step.mockReset().mockImplementation(({ input }) => {
     const level = (levels[input.surface ?? "chat"] += input.step);
@@ -70,6 +77,11 @@ function setup(status: AnnotationStatus): Disposable {
         (_registry, request) => Effect.suspend(() => toEffect(collector.english(request))) as never,
       ),
     vi
+      .spyOn(setAnnotationThread, "run")
+      .mockImplementation(
+        (_registry, request) => Effect.suspend(() => toEffect(collector.thread(request))) as never,
+      ),
+    vi
       .spyOn(adjustAnnotationIntensity, "run")
       .mockImplementation(
         (_registry, request) => Effect.suspend(() => toEffect(collector.step(request))) as never,
@@ -83,10 +95,13 @@ function setup(status: AnnotationStatus): Disposable {
 }
 
 // Each test has its own server, since the status store keeps what it read for the app's lifetime.
-const renderPanel = (environment: string) =>
+const renderPanel = (environment: string, threadId?: string) =>
   render(
     <AppAtomRegistryProvider>
-      <ThreadJapanesePanel environmentId={EnvironmentId.make(environment)} />
+      <ThreadJapanesePanel
+        environmentId={EnvironmentId.make(environment)}
+        threadId={threadId === undefined ? undefined : ThreadId.make(threadId)}
+      />
     </AppAtomRegistryProvider>,
   );
 
@@ -211,4 +226,28 @@ it("shows one dial for both from a collector without a sentence level, and the t
   await expect.element(tint).toBeChecked();
   expect(localStorage.getItem("t3.japaneseTint")).toBeNull();
   expect(collector.step).not.toHaveBeenCalled();
+});
+
+it("turns Japanese off and back on for one thread when a threadId is passed", async () => {
+  using _collector = setup({
+    intensity: { level: 0, until: 0 },
+    english: { on: false, until: 0, at: 0 },
+  });
+  await using _screen = await renderPanel("environment-thread-off", "thread-off-test");
+  const toggle = page.getByRole("switch", { name: "Off in this thread" });
+  await expect.element(toggle).not.toBeChecked();
+
+  await userEvent.click(toggle);
+  await expect.element(toggle).toBeChecked();
+  expect(collector.thread).toHaveBeenCalledExactlyOnceWith({
+    environmentId: "environment-thread-off",
+    input: { session: "thread-off-test", off: true },
+  });
+
+  await userEvent.click(toggle);
+  await expect.element(toggle).not.toBeChecked();
+  expect(collector.thread).toHaveBeenLastCalledWith({
+    environmentId: "environment-thread-off",
+    input: { session: "thread-off-test", off: false },
+  });
 });

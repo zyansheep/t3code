@@ -403,6 +403,7 @@ import { useEnvironmentQuery } from "../../state/query";
 import { useLinkedEnvironments } from "../../state/peerLinks";
 import { serverEnvironment } from "../../state/server";
 import { useModelMentions } from "../../state/model-mentions";
+import { useWovenMobileMarkdown } from "../../state/chat-weave";
 import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { composerDocumentAttachmentRecord } from "../../lib/composerContext";
 import * as Option from "effect/Option";
@@ -2312,6 +2313,12 @@ const AssistantMessageRow = memo(function AssistantMessageRow(props: AssistantMe
   const renderedText = liveText ?? message.text;
   // Only an agent's reply holds a Codex question block; plans and reasoning stay as written.
   const shownMarkdown = useMemo(() => blankCodexQuestionFences(renderedText), [renderedText]);
+  const displayMarkdown = useWovenMobileMarkdown({
+    text: shownMarkdown,
+    streaming: message.streaming === true,
+    environmentId: props.environmentId,
+    threadId: props.threadId,
+  });
   if (renderedText.trim().length === 0 && attachments.length === 0) {
     return null;
   }
@@ -2331,8 +2338,8 @@ const AssistantMessageRow = memo(function AssistantMessageRow(props: AssistantMe
       {renderedText.trim().length > 0 ? (
         <MarkdownImageAvailableWidthContext value={props.markdownContentWidth}>
           <AssistantMarkdownContent
-            markdown={shownMarkdown}
-            glossMessageText={message.role === "assistant" ? renderedText : undefined}
+            markdown={displayMarkdown}
+            glossMessageText={message.role === "assistant" ? displayMarkdown : undefined}
             streaming={message.streaming === true}
             environmentId={props.environmentId}
             citationSource={{ threadId: props.threadId, messageId: message.id }}

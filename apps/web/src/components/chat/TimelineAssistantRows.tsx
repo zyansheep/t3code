@@ -27,6 +27,7 @@ import { ThreadFindTimelineContext } from "./ThreadFindProvider";
 import { HtmlRenderFrame } from "./HtmlRenderFrame";
 import { McpAppFrame } from "./McpAppFrame";
 import { readResponseSubagents, useAssistantMessageText } from "../../state/entities";
+import { useWovenAssistantText } from "../../state/annotationWeave";
 import { MessageCopyButton } from "./MessageCopyButton";
 import { AssistantCitationSource } from "./AssistantCitationSource";
 import { resolveAssistantMessageCopyState } from "./MessagesTimeline.logic";
@@ -50,6 +51,12 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
   const readAloudId = `${ctx.routeThreadKey}:${row.message.id}`;
   const emptyResponse = !row.message.streaming && text.trim().length === 0;
   const messageText = emptyResponse && !row.suppressEmptyResponse ? gt`(empty response)` : text;
+  const displayText = useWovenAssistantText({
+    text: messageText,
+    streaming: Boolean(row.message.streaming),
+    environmentId: ctx.threadRef?.environmentId ?? null,
+    threadId: ctx.threadRef?.threadId ?? null,
+  });
 
   return (
     <>
@@ -74,7 +81,7 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
             listRef={ctx.listRef}
           >
             <ChatMarkdown
-              text={messageText}
+              text={displayText}
               // Adding offsets only at completion replaces static list HTML and clears selections.
               speechOffsets={ctx.readAloudEnabled && !emptyResponse}
               renderInsights
@@ -165,6 +172,12 @@ export function SentMessageTimelineRow({
   row: Extract<TimelineRow, { kind: "sent-message" }>;
 }) {
   const ctx = use(TimelineRowCtx);
+  const displayText = useWovenAssistantText({
+    text: row.text,
+    streaming: false,
+    environmentId: ctx.threadRef?.environmentId ?? null,
+    threadId: ctx.threadRef?.threadId ?? null,
+  });
 
   return (
     <div className="min-w-0 px-1 py-0.5">
@@ -178,7 +191,7 @@ export function SentMessageTimelineRow({
         listRef={ctx.listRef}
       >
         <ChatMarkdown
-          text={row.text}
+          text={displayText}
           previewMarkdownFences
           cwd={ctx.markdownCwd}
           threadRef={ctx.threadRef ?? undefined}

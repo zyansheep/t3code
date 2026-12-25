@@ -1,4 +1,5 @@
 import * as CodexSampleUsage from "../../usage/CodexSampleUsage.ts";
+import { posthocWeaveProviderEnv } from "../../annotationInteractions.ts";
 import {
   recordCodexSteers,
   type CodexSteerState,
@@ -2443,6 +2444,7 @@ export const openCodexAppServerClient: (
   const scope = yield* Scope.Scope;
   const environment = {
     ...codexAppServerEnvironment(input.environment),
+    ...posthocWeaveProviderEnv(input.environment),
     ...(input.settings.homePath ? { CODEX_HOME: input.settings.homePath } : {}),
   };
   const binaryPath = input.settings.binaryPath || "codex";

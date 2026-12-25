@@ -288,3 +288,45 @@ export class AnnotationReviewError extends Schema.TaggedError<AnnotationReviewEr
     return this.detail;
   }
 }
+
+/** Plain English chat markdown sent to the collector's `POST /v1/weave` for post-hoc Japanese weaving. */
+export const AnnotationWeaveInput = Schema.Struct({
+  text: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(100_000)),
+  session: Schema.optional(AnnotationId),
+  mode: Schema.optional(Schema.Literals(["fast", "full"])),
+});
+export type AnnotationWeaveInput = typeof AnnotationWeaveInput.Type;
+
+/** Leveled chat markdown returned by the collector's `POST /v1/weave`. */
+export const AnnotationWeaveResult = Schema.Struct({
+  text: Schema.String,
+  woven: Schema.Boolean,
+  phase: Schema.Literals(["sure", "full", "existing", "off"]),
+  model: Schema.optional(Schema.NullOr(Schema.String)),
+  cached: Schema.optional(Schema.Boolean),
+});
+export type AnnotationWeaveResult = typeof AnnotationWeaveResult.Type;
+
+export class AnnotationWeaveError extends Schema.TaggedError<AnnotationWeaveError>()(
+  "AnnotationWeaveError",
+  { detail: Schema.String },
+) {
+  override get message(): string {
+    return this.detail;
+  }
+}
+
+/** Turns Japanese off or back on for one chat thread at the collector's `POST /v1/thread`. */
+export const AnnotationThreadSetInput = Schema.Struct({
+  session: AnnotationId,
+  off: Schema.Boolean,
+});
+export type AnnotationThreadSetInput = typeof AnnotationThreadSetInput.Type;
+
+/** One chat thread's Japanese switch returned by `POST /v1/thread`. */
+export const AnnotationThreadStatus = Schema.Struct({
+  off: Schema.Boolean,
+  at: Schema.Finite,
+  source: Schema.String,
+});
+export type AnnotationThreadStatus = typeof AnnotationThreadStatus.Type;
