@@ -120,6 +120,11 @@ import {
   AnnotationReviewNextInput,
   AnnotationReviewNextResult,
   AnnotationStatus,
+  AnnotationThreadSetInput,
+  AnnotationThreadStatus,
+  AnnotationWeaveError,
+  AnnotationWeaveInput,
+  AnnotationWeaveResult,
 } from "./annotationInteractions.ts";
 import {
   FilesystemGetMetadataInput,
@@ -725,6 +730,8 @@ export const WS_METHODS = {
   serverNextAnnotationReview: "server.nextAnnotationReview",
   serverGetAnnotationStatus: "server.getAnnotationStatus",
   serverSetAnnotationEnglish: "server.setAnnotationEnglish",
+  serverWeaveAnnotation: "server.weaveAnnotation",
+  serverSetAnnotationThread: "server.setAnnotationThread",
   serverGetUsageSummary: "server.getUsageSummary",
   serverRefreshUsageRates: "server.refreshUsageRates",
 
@@ -1447,6 +1454,18 @@ const WsServerGetAnnotationStatusRpc = Rpc.make(WS_METHODS.serverGetAnnotationSt
 const WsServerSetAnnotationEnglishRpc = Rpc.make(WS_METHODS.serverSetAnnotationEnglish, {
   payload: AnnotationEnglishSetInput,
   success: AnnotationEnglish,
+  error: Schema.Union([AnnotationIntensityError, EnvironmentAuthorizationError]),
+});
+
+const WsServerWeaveAnnotationRpc = Rpc.make(WS_METHODS.serverWeaveAnnotation, {
+  payload: AnnotationWeaveInput,
+  success: AnnotationWeaveResult,
+  error: Schema.Union([AnnotationWeaveError, EnvironmentAuthorizationError]),
+});
+
+const WsServerSetAnnotationThreadRpc = Rpc.make(WS_METHODS.serverSetAnnotationThread, {
+  payload: AnnotationThreadSetInput,
+  success: AnnotationThreadStatus,
   error: Schema.Union([AnnotationIntensityError, EnvironmentAuthorizationError]),
 });
 
@@ -2975,6 +2994,8 @@ export const WsRpcGroup = RpcGroup.make(
   WsServerNextAnnotationReviewRpc,
   WsServerGetAnnotationStatusRpc,
   WsServerSetAnnotationEnglishRpc,
+  WsServerWeaveAnnotationRpc,
+  WsServerSetAnnotationThreadRpc,
   WsCloudGetRelayClientStatusRpc,
   WsCloudInstallRelayClientRpc,
   WsPullRequestsListRpc,

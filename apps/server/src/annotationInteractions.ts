@@ -11,6 +11,11 @@ import {
   type AnnotationReviewNextInput,
   AnnotationReviewNextResult,
   AnnotationStatus,
+  type AnnotationThreadSetInput,
+  AnnotationThreadStatus,
+  AnnotationWeaveError,
+  type AnnotationWeaveInput,
+  AnnotationWeaveResult,
 } from "@t3tools/contracts/annotationInteractions";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -18,7 +23,9 @@ import * as Clock from "effect/Clock";
 import * as Config from "effect/Config";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
@@ -523,3 +530,180 @@ export const nextAnnotationReview = Effect.fn("nextAnnotationReview")(
     isReviewError(error) ? error : new AnnotationReviewError({ detail: "collector unreachable" }),
   ),
 );
+
+/**
+ * Env overrides for spawned provider sessions (Claude Code, Codex): when the server is connected to a Japanese Weave
+ * collector, suppress the working-model prompt hook so provider transcripts stay clean English and Z3 Code weaves
+ * finished replies post-hoc across every provider. `JAPANESE_WEAVE_FORCE=1` opts back in.
+ */
+export function posthocWeaveProviderEnv(
+  env: Readonly<Record<string, string | undefined>>,
+): Readonly<Record<string, string>> {
+  if ((env.T3CODE_ANNOTATION_EVENTS_URL ?? "").trim() === "") return {};
+  if (env.JAPANESE_WEAVE_FORCE === "1") return {};
+  return { JAPANESE_WEAVE_OFF: "1" };
+}
+
+const isWeaveError = Schema.is(AnnotationWeaveError);
+const decodeWeaveAnswer = Schema.decodeUnknownOption(
+  Schema.Struct({
+    ok: Schema.Boolean,
+    text: Schema.optional(Schema.String),
+    woven: Schema.optional(Schema.Boolean),
+    phase: Schema.optional(AnnotationWeaveResult.fields.phase),
+    model: Schema.optional(Schema.NullOr(Schema.String)),
+    cached: Schema.optional(Schema.Boolean),
+    error: Schema.optional(Schema.String),
+  }),
+);
+const decodeThreadAnswer = Schema.decodeUnknownOption(
+  Schema.Struct({
+    ok: Schema.Boolean,
+    thread: Schema.optional(AnnotationThreadStatus),
+    error: Schema.optional(Schema.String),
+  }),
+);
+
+const MAX_SERVER_WEAVE_CACHE = 1000;
+const serverWeaveCache = new Map<string, AnnotationWeaveResult>();
+const serverWeaveInflight = new Map<
+  string,
+  Deferred.Deferred<AnnotationWeaveResult, AnnotationWeaveError>
+>();
+
+const weaveCacheKey = (url: string, session: string | undefined, text: string) =>
+  `${url}\u0000${session ?? ""}\u0000${text}`;
+
+function rememberServerWeave(key: string, value: AnnotationWeaveResult) {
+  const existing = serverWeaveCache.get(key);
+  if (existing?.phase === "full" && value.phase !== "full") return;
+  serverWeaveCache.delete(key);
+  serverWeaveCache.set(key, value);
+  if (serverWeaveCache.size > MAX_SERVER_WEAVE_CACHE) {
+    const oldest = serverWeaveCache.keys().next().value;
+    if (oldest !== undefined) serverWeaveCache.delete(oldest);
+  }
+}
+
+function forgetServerSessionWeaves(session: string) {
+  const marker = `\u0000${session}\u0000`;
+  for (const key of serverWeaveCache.keys()) {
+    if (key.includes(marker)) serverWeaveCache.delete(key);
+  }
+}
+
+const postWeave = Effect.fn("postWeave")(
+  function* (url: string, input: AnnotationWeaveInput, mode: "fast" | "full") {
+    const client = yield* HttpClient.HttpClient;
+    const request = yield* HttpClientRequest.post(url).pipe(
+      HttpClientRequest.bodyJson({
+        text: input.text,
+        mode,
+        ...(input.session === undefined ? {} : { session: input.session }),
+      }),
+    );
+    const response = yield* client.execute(request);
+    const answer = Option.getOrUndefined(
+      Option.flatMap(yield* Effect.option(response.json), decodeWeaveAnswer),
+    );
+    if (
+      response.status === 200 &&
+      answer?.ok === true &&
+      typeof answer.text === "string" &&
+      typeof answer.woven === "boolean" &&
+      answer.phase !== undefined
+    ) {
+      return {
+        text: answer.text,
+        woven: answer.woven,
+        phase: answer.phase,
+        ...(answer.model === undefined ? {} : { model: answer.model }),
+        ...(answer.cached === undefined ? {} : { cached: answer.cached }),
+      } satisfies AnnotationWeaveResult;
+    }
+    const reason = answer?.error?.trim();
+    return yield* new AnnotationWeaveError({
+      detail: reason ? reason : `collector answered ${response.status}`,
+    });
+  },
+  (effect, _url, _input, mode) =>
+    effect.pipe(
+      Effect.timeout(mode === "fast" ? "5 seconds" : "60 seconds"),
+      Effect.mapError((error) =>
+        isWeaveError(error) ? error : new AnnotationWeaveError({ detail: UNREACHABLE }),
+      ),
+    ),
+);
+
+/**
+ * Weaves plain English assistant markdown post-hoc through the collector's `POST /v1/weave`, caching results in
+ * memory and deduplicating concurrent requests across desktop, web and mobile clients on the same server.
+ */
+export const weaveAnnotation = Effect.fn("weaveAnnotation")(
+  function* (input: AnnotationWeaveInput) {
+    const configured = (yield* AnnotationEventsUrl).trim();
+    if (configured === "") return yield* new AnnotationWeaveError({ detail: "not configured" });
+    const url = yield* Effect.try({
+      try: () => new URL("/v1/weave", configured).toString(),
+      catch: () => new AnnotationWeaveError({ detail: "collector URL is not valid" }),
+    });
+    const mode = input.mode ?? "full";
+    const cacheKey = weaveCacheKey(url, input.session, input.text);
+    const cached = serverWeaveCache.get(cacheKey);
+    if (
+      cached !== undefined &&
+      (mode === "fast" || cached.phase === "full" || cached.phase === "existing")
+    ) {
+      return { ...cached, cached: true } satisfies AnnotationWeaveResult;
+    }
+    const flightKey = `${mode}\u0000${cacheKey}`;
+    const existingFlight = serverWeaveInflight.get(flightKey);
+    if (existingFlight !== undefined) {
+      return yield* Deferred.await(existingFlight);
+    }
+    const deferred = yield* Deferred.make<AnnotationWeaveResult, AnnotationWeaveError>();
+    serverWeaveInflight.set(flightKey, deferred);
+    return yield* Effect.uninterruptibleMask((restore) =>
+      Effect.gen(function* () {
+        const exit = yield* Effect.exit(restore(postWeave(url, input, mode)));
+        serverWeaveInflight.delete(flightKey);
+        if (Exit.isSuccess(exit)) {
+          if (
+            exit.value.phase === "sure" ||
+            exit.value.phase === "full" ||
+            exit.value.phase === "existing"
+          ) {
+            rememberServerWeave(cacheKey, exit.value);
+          }
+          yield* Deferred.succeed(deferred, exit.value);
+          return exit.value;
+        }
+        yield* Deferred.done(deferred, exit);
+        return yield* Effect.failCause(exit.cause);
+      }),
+    );
+  },
+  Effect.mapError((error) =>
+    isWeaveError(error) ? error : new AnnotationWeaveError({ detail: UNREACHABLE }),
+  ),
+);
+
+/** Turns Japanese off or back on for one chat thread at the collector's `POST /v1/thread`. */
+export const setAnnotationThread = Effect.fn("setAnnotationThread")(function* (
+  input: AnnotationThreadSetInput,
+) {
+  const url = yield* intensityEndpoint("/v1/thread");
+  const request = yield* HttpClientRequest.post(url).pipe(
+    HttpClientRequest.bodyJson({ session: input.session, off: input.off, source: "t3" }),
+  );
+  const reply = yield* askCollector(request);
+  if (Option.isNone(reply)) {
+    return yield* new AnnotationIntensityError({ detail: UNREACHABLE });
+  }
+  const answer = Option.getOrUndefined(decodeThreadAnswer(reply.value.json));
+  if (reply.value.status === 200 && answer?.ok === true && answer.thread !== undefined) {
+    forgetServerSessionWeaves(input.session);
+    return answer.thread;
+  }
+  return yield* refusal(reply.value);
+}, asIntensityError);

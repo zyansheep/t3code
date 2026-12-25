@@ -1,7 +1,7 @@
 /* oxlint-disable t3code/no-untranslated-copy -- The fork's own copy is English only, outside the GT catalogs. */
 import { useAtomValue } from "@effect/atom-react";
 import type { AnnotationIntensity } from "@t3tools/contracts/annotationInteractions";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   ChevronLeftIcon,
   ChevronRightIcon,
@@ -9,6 +9,7 @@ import {
   HighlighterIcon,
   LanguagesIcon,
   type LucideIcon,
+  MessageSquareOffIcon,
   PilcrowIcon,
 } from "lucide-react";
 import { useEffect, useState } from "react";
@@ -22,6 +23,7 @@ import {
   stepAnnotationLevel,
   watchAnnotationStatus,
 } from "../../state/annotationStatus";
+import { toggleThreadJapaneseOff, useThreadJapaneseOff } from "../../state/annotationWeave";
 import { primaryEnvironmentIdAtom } from "../../state/primaryEnvironment";
 import { Switch } from "../ui/switch";
 import { annotationLevelName, durationLabel } from "./annotationIntensity";
@@ -45,13 +47,17 @@ const STATUS_CLASS = "shrink-0 text-2xs font-normal tabular-nums text-muted-fore
  * at once, and this browser's difficulty tint. Shown only when this client's own server (else the thread's) has a
  * collector.
  */
-export function ThreadJapanesePanel(props: { readonly environmentId: EnvironmentId }) {
+export function ThreadJapanesePanel(props: {
+  readonly environmentId: EnvironmentId;
+  readonly threadId?: ThreadId | undefined;
+}) {
   const primaryEnvironmentId = useAtomValue(primaryEnvironmentIdAtom);
   const environmentId = primaryEnvironmentId ?? props.environmentId;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads the collector's status for this server, which the section shows
   useEffect(() => watchAnnotationStatus(environmentId), [environmentId]);
   const status = useAtomValue(annotationStatusAtom(environmentId));
   const tinted = useAtomValue(japaneseTintAtom);
+  const threadOff = useThreadJapaneseOff(props.threadId);
   const now = Date.parse(`${useNowMinute()}Z`);
   const [busy, setBusy] = useState(false);
   if (status === null) return null;
@@ -122,6 +128,25 @@ export function ThreadJapanesePanel(props: { readonly environmentId: Environment
           </span>
           <Switch size="sm" checked={tinted} onCheckedChange={setJapaneseTint} />
         </ThreadDetailsControl>
+        {props.threadId !== undefined ? (
+          <ThreadDetailsControl render={<label />}>
+            <MessageSquareOffIcon aria-hidden className={THREAD_DETAILS_PANEL_ICON_CLASS} />
+            <span className={cn(THREAD_DETAILS_PANEL_LABEL_CLASS, "min-w-0 flex-1 truncate")}>
+              Off in this thread
+            </span>
+            <Switch
+              size="sm"
+              checked={threadOff}
+              disabled={busy}
+              onCheckedChange={(off) =>
+                void run(async () => {
+                  const ok = await toggleThreadJapaneseOff(environmentId, props.threadId!, off);
+                  if (!ok) showChatJapaneseFailure("collector unreachable");
+                })
+              }
+            />
+          </ThreadDetailsControl>
+        ) : null}
       </div>
     </ThreadDetailsSection>
   );

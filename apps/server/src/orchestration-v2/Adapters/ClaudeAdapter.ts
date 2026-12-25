@@ -1,4 +1,5 @@
 import * as Layer from "effect/Layer";
+import { posthocWeaveProviderEnv } from "../../annotationInteractions.ts";
 import * as DocumentText from "../../provider/DocumentText.ts";
 import {
   compactDynamicToolOutput,
@@ -1959,6 +1960,7 @@ export const makeClaudeQueryRunner = (
         ...(resumeSessionAt === undefined ? {} : { resumeSessionAt }),
         env: {
           ...(sdkOptions.env ?? hostEnvironment),
+          ...posthocWeaveProviderEnv(sdkOptions.env ?? hostEnvironment),
           // The CLI would re-run a failed request by itself, then run the resume prompt as a second turn.
           ...(input.resume && !endsOnFailedRequest
             ? {

@@ -185,6 +185,8 @@ import {
   getAnnotationStatus,
   nextAnnotationReview,
   setAnnotationEnglish,
+  setAnnotationThread,
+  weaveAnnotation,
 } from "./annotationInteractions.ts";
 import * as EnvironmentTheme from "./environmentTheme.ts";
 import * as HomeWidgets from "./homeWidgets.ts";
@@ -4518,6 +4520,10 @@ const layerWsRpc = (
             getAnnotationStatus().pipe(Effect.provide(FetchHttpClient.layer)),
           [WS_METHODS.serverSetAnnotationEnglish]: (input) =>
             setAnnotationEnglish(input).pipe(Effect.provide(FetchHttpClient.layer)),
+          [WS_METHODS.serverWeaveAnnotation]: (input) =>
+            weaveAnnotation(input).pipe(Effect.provide(FetchHttpClient.layer)),
+          [WS_METHODS.serverSetAnnotationThread]: (input) =>
+            setAnnotationThread(input).pipe(Effect.provide(FetchHttpClient.layer)),
           [WS_METHODS.cloudGetRelayClientStatus]: (_input) => relayClient.resolve,
           [WS_METHODS.cloudInstallRelayClient]: (_input) =>
             Stream.callback<RelayClientInstallProgressEvent, RelayClientInstallFailedError>(

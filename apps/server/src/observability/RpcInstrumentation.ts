@@ -136,6 +136,8 @@ const RPC_AGGREGATES = {
   [WS_METHODS.serverNextAnnotationReview]: "server",
   [WS_METHODS.serverGetAnnotationStatus]: "server",
   [WS_METHODS.serverSetAnnotationEnglish]: "server",
+  [WS_METHODS.serverWeaveAnnotation]: "server",
+  [WS_METHODS.serverSetAnnotationThread]: "server",
   [WS_METHODS.scheduledTasksSubscribe]: "scheduledTasks",
   [WS_METHODS.homeWidgetsSubscribe]: "homeWidgets",
   [WS_METHODS.homeWidgetsDelete]: "homeWidgets",

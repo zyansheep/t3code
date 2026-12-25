@@ -37,3 +37,16 @@ export const setAnnotationEnglish = createEnvironmentRpcCommand(connectionAtomRu
   tag: WS_METHODS.serverSetAnnotationEnglish,
   concurrency: { mode: "serial", key: ({ environmentId }) => environmentId },
 });
+
+/** Weaves plain English assistant markdown post-hoc through the collector's `POST /v1/weave`. */
+export const weaveAnnotation = createEnvironmentRpcCommand(connectionAtomRuntime, {
+  label: "environment-data:annotations:weave",
+  tag: WS_METHODS.serverWeaveAnnotation,
+});
+
+/** Turns Japanese off or back on for one chat thread through the collector's `POST /v1/thread`. */
+export const setAnnotationThread = createEnvironmentRpcCommand(connectionAtomRuntime, {
+  label: "environment-data:annotations:thread",
+  tag: WS_METHODS.serverSetAnnotationThread,
+  concurrency: { mode: "serial", key: ({ environmentId }) => environmentId },
+});
